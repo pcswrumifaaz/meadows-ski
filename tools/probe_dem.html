@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DEM probe</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font-family:system-ui,sans-serif;margin:16px;background:#1b2026;color:#e8edf2}
+  button{padding:8px 14px;font-size:14px;cursor:pointer}
+  pre{background:#11151a;padding:10px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap}
+  canvas{max-width:100%;border:1px solid #445;margin-top:10px;image-rendering:pixelated}
+  .ok{color:#6fd48a}.bad{color:#ff7b7b}
+</style></head><body>
+<h2>3DEP 1 m DEM probe: Mt. Hood Meadows</h2>
+<p>Tests whether your browser can fetch 1 m lidar elevation and whether it covers Meadows.</p>
+<button id="go">Run probe</button>
+<pre id="log">Click "Run probe".</pre>
+<canvas id="cv"></canvas>
+<script type="module">
+
+const BASE = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer';
+const C = { lat: 45.3300, lon: -121.6650 };            // same placeholder origin as config.js
+const HALF = 500;                                      // meters, so the probe covers 1 km x 1 km
+const M_LAT = 111195, M_LON = 111195 * Math.cos(C.lat * Math.PI / 180);
+const log = (m, c = '') => { const l = document.getElementById('log'); l.innerHTML += `\n<span class="${c}">${m}</span>`; };
+
+window.addEventListener('error', e => log('Script error: ' + e.message, 'bad'));
+window.addEventListener('unhandledrejection', e => log('Unhandled: ' + (e.reason?.message || e.reason), 'bad'));
+
+async function run() {
+  document.getElementById('log').textContent = 'Running...';
+  let fromArrayBuffer;
+  const CDNS = ['https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm', 'https://esm.sh/geotiff@2.1.3', 'https://unpkg.com/geotiff@2.1.3/dist-module/geotiff.js'];
+  for (const u of CDNS) {
+    try { ({ fromArrayBuffer } = await import(u)); log('GeoTIFF reader loaded from ' + u, 'ok'); break; }
+    catch (e) { log('Failed: ' + u + ' (' + e.message + ')', 'bad'); }
+  }
+  if (!fromArrayBuffer) { log('No CDN worked. If this page is inside the Claude preview or a sandbox, open it in a normal browser tab instead.', 'bad'); return; }
+  // 1) Which source datasets cover this point? (also tests CORS)
+  try {
+    const q = new URLSearchParams({
+      geometry: JSON.stringify({ x: C.lon, y: C.lat, spatialReference: { wkid: 4326 } }),
+      geometryType: 'esriGeometryPoint', returnGeometry: 'false', returnCatalogItems: 'true', f: 'json'
+    });
+    const r = await fetch(`${BASE}/identify?${q}`);
+    const j = await r.json();
+    log('identify OK (CORS works)', 'ok');
+    const all = (j.catalogItems?.features || []).map(f => f.attributes);
+    const items = all.filter(a => a.Category !== 2).map(a => ({
+      Name: a.Name, Source: a.Source, DEM_Type: a.DEM_Type, Dataset_ID: a.Dataset_ID, Best: a.Best,
+      LowPS_m: a.LowPS, Resolution_X: a.Resolution_X, Acquired: a.AcquisitionDate ? new Date(a.AcquisitionDate).toISOString().slice(0, 10) : null
+    }));
+    log(`Real source datasets here (overview tiles hidden): ${items.length} of ${all.length} items\n` + JSON.stringify(items, null, 1).slice(0, 3000));
+  } catch (e) { log('identify FAILED: ' + e.message + '. Likely CORS or network.', 'bad'); }
+
+  // 2) Fetch a 1 m GeoTIFF on an equal-meter lat/lon grid
+  const n = HALF * 2;
+  const bbox = [C.lon - HALF / M_LON, C.lat - HALF / M_LAT, C.lon + HALF / M_LON, C.lat + HALF / M_LAT].join(',');
+  const url = `${BASE}/exportImage?` + new URLSearchParams({
+    bbox, bboxSR: 4326, imageSR: 4326, size: `${n},${n}`,
+    format: 'tiff', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image'
+  });
+  try {
+    const r = await fetch(url);
+    const ct = r.headers.get('content-type');
+    if (!r.ok || !ct.includes('tif')) { log(`exportImage bad response: ${r.status} ${ct}\n` + (await r.text()).slice(0, 400), 'bad'); return; }
+    const tiff = await fromArrayBuffer(await r.arrayBuffer());
+    const img = await tiff.getImage();
+    const [data] = await img.readRasters();
+    const W = img.getWidth(), H = img.getHeight();
+    let mn = 1e9, mx = -1e9, bad = 0;
+    for (const v of data) { if (v < -1000 || v > 9000 || !isFinite(v)) { bad++; continue; } if (v < mn) mn = v; if (v > mx) mx = v; }
+    log(`exportImage OK: ${W}x${H}, elevation ${mn.toFixed(1)} to ${mx.toFixed(1)} m, nodata cells: ${bad}`, 'ok');
+    draw(data, W, H);
+  } catch (e) { log('exportImage FAILED: ' + e.message, 'bad'); }
+}
+
+// Simple hillshade (1 m cells). Smooth and gentle = coarse source; crisp small bumps = real 1 m lidar.
+function draw(d, W, H) {
+  const cv = document.getElementById('cv'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d'), out = ctx.createImageData(W, H);
+  const L = [-0.5, 0.5, 0.7]; const ln = Math.hypot(...L);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    const dx = (d[i + 1] - d[i - 1]) / 2, dy = (d[i + W] - d[i - W]) / 2;
+    const nl = Math.hypot(dx, dy, 1);
+    const s = Math.max(0, (-dx * L[0] - dy * L[1] + L[2]) / (nl * ln));
+    const o = i * 4, g = 40 + s * 215; out.data[o] = g; out.data[o + 1] = g; out.data[o + 2] = g; out.data[o + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+}
+document.getElementById('go').onclick = run;
+document.getElementById('log').textContent = 'Script loaded. Click "Run probe".';
+</script></body></html>

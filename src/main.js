@@ -1,0 +1,71 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Terrain } from './terrain/Terrain.js';
+import { importPack } from './terrain/BakedStore.js';
+import { importPack as importTrees } from './vegetation/TreeStore.js';
+import { TreeField } from './vegetation/TreeField.js';
+import { CONFIG } from './core/config.js';
+import { autoLoad } from './core/autoload.js';
+import * as bakedStore from './terrain/BakedStore.js';
+import * as treeStore from './vegetation/TreeStore.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xaec6dc);
+scene.fog = new THREE.Fog(0xaec6dc, 6000, 22000);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 40000);
+camera.position.set(250, 300, 350);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x8a9aa8, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(600, 900, 400);
+scene.add(sun);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.maxPolarAngle = Math.PI * 0.49;
+const terrain = new Terrain(scene);
+const trees = new TreeField(scene, terrain, camera);
+
+// Once ground exists under the origin, drop the camera onto it (runs once).
+let placed = false;
+terrain.onTileLoaded = () => {
+  if (placed) return;
+  const h = terrain.getHeight(0, 0);
+  if (h === undefined) return;
+  placed = true;
+  controls.target.set(0, h, 0);
+  camera.position.set(250, h + 200, 350);
+};
+
+const hud = document.getElementById('hud');
+let msg = '';
+navigator.storage?.persist?.(); // ask the browser not to evict baked terrain
+// Drop a terrain pack file (from the bake tool's Download) onto the page to restore baked lidar.
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', async e => {
+  e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return;
+  msg = 'Importing terrain pack...';
+  try { msg = f.name.includes('trees') ? `Imported ${await importTrees(f)} tree chunks. Reload the page.` : `Imported ${await importPack(f)} baked tiles. Reload the page.`; } catch (err) { msg = 'Import failed: ' + err.message; }
+});
+const tick = () => {
+  terrain.update(controls.target.x, controls.target.z);
+  trees.update();
+  hud.textContent = 'Meadows Ski | ' + (msg ? msg + ' | ' : '') + terrain.stats() + ' | ' + trees.stats();
+};
+// New browser or address: fetch the baked packs that ship with the site (data/ next to index.html, or CONFIG.dataUrl), then start.
+const bases = [import.meta.env.BASE_URL + 'data/', CONFIG.dataUrl].filter(Boolean);
+autoLoad([{ name: 'terrain', store: bakedStore, file: 'meadows-terrain-pack.bin.gz', bases }, { name: 'trees', store: treeStore, file: 'meadows-trees-pack.bin.gz', bases }],
+  s => { msg = s; hud.textContent = 'Meadows Ski | ' + s; })
+  .finally(() => { setTimeout(() => { if (/loaded|no pack/.test(msg)) msg = ''; }, 6000); setInterval(tick, 250); });
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
