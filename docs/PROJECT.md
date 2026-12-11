@@ -29,6 +29,9 @@
 
 - HOSTING (decided): GitHub repo + GitHub Pages, built by a GitHub Actions workflow (.github/workflows/deploy.yml, Vite build, base './'). Baked packs live in public/data/ as meadows-terrain-pack.bin.gz and meadows-trees-pack.bin.gz (GitHub web upload limit 25 MB per file). On first run with empty browser storage the game fetches them (src/core/autoload.js: ./data/ first, then CONFIG.dataUrl) and imports them into IndexedDB. Development stays in StackBlitz (set CONFIG.dataUrl to the Pages /data/ URL there). StackBlitz had a ~1 MB file limit that blocked the tree pack.
 
+- LIFTS + RUNS (written, node-tested on a fake mountain, NOT yet run on real data or in a browser): tools/fetch_osm.html (standalone) downloads OSM aerialway + piste data (16 km square) via Overpass POST and saves meadows-osm.json (put in public/data or drop on the game page; file name must contain 'osm'). src/lifts/osmProcess.js (pure) matches pylons/stations to lifts, derives speed; LiftSystem.js builds terminals, towers (poles + crossarms), sagging up/down cable strands (parabola, min 3.5 m clearance, towers raised to fit), moving chairs/cabins on a closed loop; lifts drawn downhill are flipped; missing towers are estimated every 55 m. RunOverlay.js drapes colored ribbons (green/blue/black/orange) on terrain, areas as outlines. Both rebuild when finer terrain loads (Terrain.levelAt). OSM attribution required: (c) OpenStreetMap contributors (ODbL) - add a credits line to the game UI.
+- OSM counts near the lodge (probe): 145 pylons, 13 lift lines, 22 stations, 201 piste objects.
+
 ## Known issues / risks
 - FIRST TEST (Safari): terrain renders, summit correct, but tiles misplaced/odd. Causes found and fixed (untested in browser, math unit-tested in node):
   1. Request bbox was non-square in degrees vs square image -> server may adjust extent. Now tileGeom.js plans a bbox/pixel grid that is square in degrees and resamples to the world grid. Cache key bumped to v2_ (old cached tiles are wrong).
@@ -38,6 +41,9 @@
 - Depends on USGS availability. Heights NAVD88 meters.
 
 ## Last session summary
+Added lifts and runs (see LIFTS + RUNS). NEXT: user runs tools/fetch_osm.html, checks the map and counts, puts meadows-osm.json in public/data; then view lifts in the game. Later: detailed terminal models, chair loading/unloading, lift-specific variants, lodges (OSM has 38 buildings), run labels, skiing physics.
+
+## Older summary
 Moving to GitHub: added autoload of packs from the site, reload() in both stores, vite.config.js (base './'), build script, Pages workflow. Real `vite build` verified (493 KB bundle, relative paths, data/ copied, geotiff excluded). NOT yet deployed.
 
 ## Older summary

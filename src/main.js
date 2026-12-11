@@ -4,6 +4,9 @@ import { Terrain } from './terrain/Terrain.js';
 import { importPack } from './terrain/BakedStore.js';
 import { importPack as importTrees } from './vegetation/TreeStore.js';
 import { TreeField } from './vegetation/TreeField.js';
+import { LiftSystem } from './lifts/LiftSystem.js';
+import { RunOverlay } from './lifts/RunOverlay.js';
+import { fetchOsm } from './lifts/osmData.js';
 import { CONFIG } from './core/config.js';
 import { autoLoad } from './core/autoload.js';
 import * as bakedStore from './terrain/BakedStore.js';
@@ -30,6 +33,9 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.maxPolarAngle = Math.PI * 0.49;
 const terrain = new Terrain(scene);
 const trees = new TreeField(scene, terrain, camera);
+const lifts = new LiftSystem(scene, terrain);
+const runs = new RunOverlay(scene, terrain);
+const setOsm = d => { lifts.setData(d); runs.setData(d); };
 
 // Once ground exists under the origin, drop the camera onto it (runs once).
 let placed = false;
@@ -49,23 +55,27 @@ navigator.storage?.persist?.(); // ask the browser not to evict baked terrain
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', async e => {
   e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return;
+  if (f.name.includes('osm')) { try { setOsm(JSON.parse(await f.text())); msg = 'Lifts and runs loaded.'; } catch (err) { msg = 'Import failed: ' + err.message; } return; }
   msg = 'Importing terrain pack...';
   try { msg = f.name.includes('trees') ? `Imported ${await importTrees(f)} tree chunks. Reload the page.` : `Imported ${await importPack(f)} baked tiles. Reload the page.`; } catch (err) { msg = 'Import failed: ' + err.message; }
 });
 const tick = () => {
   terrain.update(controls.target.x, controls.target.z);
   trees.update();
-  hud.textContent = 'Meadows Ski | ' + (msg ? msg + ' | ' : '') + terrain.stats() + ' | ' + trees.stats();
+  lifts.update();
+  runs.update();
+  hud.textContent = 'Meadows Ski | ' + (msg ? msg + ' | ' : '') + terrain.stats() + ' | ' + trees.stats() + ' | ' + lifts.stats() + ' | ' + runs.stats();
 };
 // New browser or address: fetch the baked packs that ship with the site (data/ next to index.html, or CONFIG.dataUrl), then start.
 const bases = [import.meta.env.BASE_URL + 'data/', CONFIG.dataUrl].filter(Boolean);
 autoLoad([{ name: 'terrain', store: bakedStore, file: 'meadows-terrain-pack.bin.gz', bases }, { name: 'trees', store: treeStore, file: 'meadows-trees-pack.bin.gz', bases }],
   s => { msg = s; hud.textContent = 'Meadows Ski | ' + s; })
-  .finally(() => { setTimeout(() => { if (/loaded|no pack/.test(msg)) msg = ''; }, 6000); setInterval(tick, 250); });
+  .finally(() => { setTimeout(() => { if (/loaded|no pack/.test(msg)) msg = ''; }, 6000); setInterval(tick, 250); fetchOsm(bases).then(d => d && setOsm(d)); });
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => { lifts.animate(Math.min(clock.getDelta(), 0.1)); controls.update(); renderer.render(scene, camera); });

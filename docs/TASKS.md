@@ -4,9 +4,9 @@
 - [x] 2. tools/probe_dem.html: confirmed 3DEP reachable from browser (streaming chosen instead of baking)
 - [~] 3. src/terrain: 4-level LOD from 4 m bake + AWS fallback, getHeight/getNormal (written, needs browser test)
 - [ ] 4. src/skiing: basic physics + camera on terrain
-- [ ] 5. tools/fetch_osm.html: Overpass query for aerialway, pistes, buildings, download JSONs
-- [ ] 6. Runs overlay + signage
-- [ ] 7. Lifts v1: alignment, towers, cable catenary
+- [x] 5. tools/fetch_osm.html (aerialway + pistes; buildings still to do)
+- [~] 6. Runs overlay (written; signage todo)
+- [~] 7. Lifts v1: towers, cable sag, terminals, chairs (written, needs real-data test)
 - [ ] 8. Lifts v2: terminals, detachable chairs, loading
 - [~] 9. Trees: NAIP crown detection + bake tool + instanced LOD renderer (written, needs browser test + threshold tuning; species variety later)
 - [ ] 10. Buildings: lodges
