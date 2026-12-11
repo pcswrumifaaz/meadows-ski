@@ -14,7 +14,7 @@ export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell =
 const DEBUG_TINT = false; // baked 4 m tiles red, 10 m tiles blue. Set false to turn off.
 const MAX_ACTIVE = 8, ELEV0 = CONFIG.origin.elevM, Q = N - 1, M = N * N;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q]; // main-grid vertex index along N, S, W, E edges
-const SNOW = [0.96, 0.97, 0.99], ROCK = [0.36, 0.34, 0.33];
+const SNOW = [0.96, 0.97, 0.99], ROCK = [0.36, 0.34, 0.33]; 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 const TOP = new Uint32Array(Q * Q * 6); // top-surface-only index, used for normals
