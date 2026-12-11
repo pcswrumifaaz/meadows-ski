@@ -112,8 +112,7 @@ export class Terrain {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     t.idx = new THREE.BufferAttribute(new Uint32Array(Q * Q * 6 + 4 * Q * 6), 1);
     g.setIndex(t.idx);
-    const mesh = new THREE.Mesh(g, (DEBUG_TINT && this.tints[t.src]) || this.mat);
-    mesh.position.set(t.i * t.size, 0, t.j * t.size);
+    const mesh = new THREE.Mesh(g, this.mat);    mesh.position.set(t.i * t.size, 0, t.j * t.size);
     return mesh;
   }
 
