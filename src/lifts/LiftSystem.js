@@ -10,6 +10,7 @@ const M = {
   structure: new THREE.MeshStandardMaterial({ color: 0x777d80, roughness: 0.82 }),
   roof: new THREE.MeshStandardMaterial({ color: 0x303941, roughness: 0.78, metalness: 0.18 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x527687, roughness: 0.22, metalness: 0.25, transparent: true, opacity: 0.72, depthWrite: false }),
+  bubble: new THREE.MeshStandardMaterial({ color: 0x9bc8d8, roughness: 0.16, metalness: 0.12, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }),
   accent: new THREE.MeshStandardMaterial({ color: 0xb9362e, roughness: 0.6 }),
   chair: new THREE.MeshStandardMaterial({ color: 0x252f37, roughness: 0.54, metalness: 0.5 }),
   cushion: new THREE.MeshStandardMaterial({ color: 0xb9362e, roughness: 0.78 }),
@@ -115,7 +116,8 @@ function buildChairTemplates() {
   addBoxPart(cabinGlass, [0.045, 1.36, 1.95], [-1.26, -2.03, 0]);
   addBoxPart(cabinGlass, [0.045, 1.36, 1.95], [1.26, -2.03, 0]);
   addRodPart(cabinTrim, [0, -0.58, 0], [0, -1.12, 0], 0.06);
-  return { chairFrame, chairPads, cabinBody: merge(cabinBody), cabinGlass: merge(cabinGlass), cabinTrim: merge(cabinTrim) };
+  const bubble = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  return { chairFrame, chairPads, cabinBody: merge(cabinBody), cabinGlass: merge(cabinGlass), cabinTrim: merge(cabinTrim), bubble };
 }
 const TEMPLATES = buildChairTemplates();
 for (const g of Object.values(TEMPLATES)) SHARED_GEOMETRIES.add(g);
@@ -421,24 +423,37 @@ export class LiftSystem {
       const cabin = lift.type === 'gondola' || lift.type === 'cable_car';
       const spacing = cabin ? 48 : lift.detachable ? 16 : 14;
       const n = Math.max(2, Math.floor(cum[cum.length - 1] / spacing)), total = cum[cum.length - 1];
+      const bubbleChair = !cabin && !!lift.bubble;
       const meshes = cabin ? [
         new THREE.InstancedMesh(TEMPLATES.cabinBody, M.cabin, n),
         new THREE.InstancedMesh(TEMPLATES.cabinGlass, M.glass, n),
         new THREE.InstancedMesh(TEMPLATES.cabinTrim, M.steelDark, n)
       ] : [
         new THREE.InstancedMesh(TEMPLATES.chairFrame, M.chair, n),
-        new THREE.InstancedMesh(TEMPLATES.chairPads, M.cushion, n)
+        new THREE.InstancedMesh(TEMPLATES.chairPads, M.cushion, n),
+        ...(bubbleChair ? [new THREE.InstancedMesh(TEMPLATES.bubble, M.bubble, n)] : [])
       ];
       for (const mesh of meshes) { mesh.frustumCulled = false; mesh.castShadow = true; group.add(mesh); }
       chairs = n;
       let phase = 0;
+      const bubbleDummy = new THREE.Object3D();
       const place = () => {
         for (let i = 0; i < n; i++) {
           const p = segPoint(cum, loop, (phase + i * total / n) % total);
           this.dummy.position.set(p.x, p.y, p.z);
           this.dummy.rotation.set(0, Math.atan2(p.dx, p.dz), 0);
           this.dummy.scale.set(1, 1, 1); this.dummy.updateMatrix();
-          for (const mesh of meshes) mesh.setMatrixAt(i, this.dummy.matrix);
+          for (const mesh of meshes) {
+            if (mesh.geometry === TEMPLATES.bubble) {
+              bubbleDummy.position.set(p.x, p.y - 1.35, p.z);
+              bubbleDummy.rotation.set(0, Math.atan2(p.dx, p.dz), 0);
+              bubbleDummy.scale.set(1.28, 0.95, 0.92);
+              bubbleDummy.updateMatrix();
+              mesh.setMatrixAt(i, bubbleDummy.matrix);
+            } else {
+              mesh.setMatrixAt(i, this.dummy.matrix);
+            }
+          }
         }
         for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
       };
