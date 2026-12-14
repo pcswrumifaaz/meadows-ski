@@ -16,7 +16,7 @@ export function noise1(x, s = 0) { const i = Math.floor(x), f = x - i, u = f * f
 const R = {
   frontal:  { dur: [10, 28], Tmean: [-6.5, 0.8], amp: 1.2, lapse: -5.0, Dref: [0.1, 0.5], zBase: [450, 900], zTop: [5000, 7500], cover: 1.0, Speak: [0.5, 2.6], wind: [9, 20], dir: [205, 255], pmsl: [992, 1006], inv: 0, vm: 0 },
   showers:  { dur: [6, 18], Tmean: [-9, -2.5], amp: 2.2, lapse: -6.5, Dref: [3, 6], zBase: [1100, 1900], zTop: [2800, 4600], cover: [0.4, 0.75], Speak: [0.35, 1.2], wind: [7, 16], dir: [265, 320], pmsl: [1003, 1014], inv: 0, vm: 0 },
-  overcast: { dur: [6, 24], Tmean: [-7, 0], amp: 1.5, lapse: -5.5, Dref: [1.5, 4], zBase: [650, 1400], zTop: [1800, 2700], cover: [0.85, 1.0], Speak: [0, 0.15], wind: [2, 9], dir: [180, 300], pmsl: [1013, 1024], inv: [1, 3], vm: [1, 2] },
+  overcast: { dur: [6, 24], Tmean: [-7, 0], amp: 1.5, lapse: -5.5, Dref: [1.5, 4], zBase: [1850, 2150], zTop: [2800, 3400], cover: [0.85, 1.0], Speak: [0, 0.15], wind: [2, 9], dir: [180, 300], pmsl: [1013, 1024], inv: [1, 3], vm: [1, 2] },
   ridge:    { dur: [10, 40], Tmean: [-6, 1.0], amp: 4.5, lapse: -5.0, Dref: [6, 12], zBase: 1500, zTop: 1600, cover: 0, Speak: 0, wind: [1, 6], dir: [0, 360], pmsl: [1022, 1036], inv: [4, 9], vm: [2, 5] },
   east:     { dur: [12, 48], Tmean: [-12, -3], amp: 3, lapse: -6.0, Dref: [11, 18], zBase: 1500, zTop: 1600, cover: 0, Speak: 0, wind: [8, 18], dir: [60, 110], pmsl: [1018, 1030], inv: [0, 1], vm: 0 },
 };
