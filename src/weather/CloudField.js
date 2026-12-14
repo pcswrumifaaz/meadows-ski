@@ -11,8 +11,12 @@ const ELEV0 = CONFIG.origin.elevM, smooth = (a, b, x) => { const t = clamp((x - 
 const hash2 = (i, j, s) => { let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(s | 0, 2147483629); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 export function noise2(x, z, s = 0) { const i = Math.floor(x), j = Math.floor(z), fx = x - i, fz = z - j, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
   return (hash2(i, j, s) * (1 - u) + hash2(i + 1, j, s) * u) * (1 - v) + (hash2(i, j + 1, s) * (1 - u) + hash2(i + 1, j + 1, s) * u) * v; }
-const fbm2 = (x, z, s) => 0.55 * noise2(x, z, s) + 0.3 * noise2(x * 2.1, z * 2.1, s + 7) + 0.15 * noise2(x * 4.3, z * 4.3, s + 13);
-
+const fbm2 = (x, z, s) =>
+  0.42 * noise2(x, z, s) +
+  0.27 * noise2(x * 2.0, z * 2.0, s + 7) +
+  0.17 * noise2(x * 4.0, z * 4.0, s + 13) +
+  0.09 * noise2(x * 8.0, z * 8.0, s + 19) +
+  0.05 * noise2(x * 16.0, z * 16.0, s + 25);
 /** Tileable 3D value-noise fbm (uint8, size^3) for cloud detail in the shader. */
 export function makeNoise3D(n = 64) {
   const out = new Uint8Array(n * n * n), lat = (f, i, j, k, s) => { const m = f; return hash2(((i % m) + m) % m + ((k % m) + m) % m * 131, ((j % m) + m) % m, s + f); };
@@ -52,7 +56,7 @@ export class FieldBuilder {
       const fogMask = smooth(0.12, 0.5, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
-        if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(1.1, 0.4 * 0.0022 * (L.z - base)) * smooth(top, top - 0.25 * depth, L.z) * m;
+        if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(1.1, 0.4 * 0.0010 * (L.z - base)) * smooth(top, top - 0.25 * depth, L.z) * m;
         if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
       }
