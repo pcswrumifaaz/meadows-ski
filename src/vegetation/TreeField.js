@@ -26,7 +26,7 @@ const cellKey = (x, z) => `${Math.floor(x / CH)}_${Math.floor(z / CH)}`;
 function isDoubleBlackRun(run) {
   const difficulty = String(run?.difficulty ?? '').toLowerCase().replace(/[ -]+/g, '_');
   const labels = `${run?.name ?? ''} ${run?.ref ?? ''} ${run?.difficulty ?? ''}`.toLowerCase();
-  return difficulty === 'expert' || difficulty.includes('double_black') || /double[\\s_-]*black/.test(labels);
+  return difficulty === 'expert' || difficulty.includes('double_black') || /double[\s_-]*black/.test(labels);
 }
 
 /** Tree size from detected crown radius and ground elevation. */
