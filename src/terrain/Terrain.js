@@ -6,11 +6,11 @@ import { fetchTile, counts, storeInfo } from './TileSource.js';
 import { N, spikeStats } from './tileGeom.js';
 import { CONFIG } from '../core/config.js';
 
-export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell = size/256
-  { size: 1024, radius: 1500  },  //  4 m cells
-  { size: 2048, radius: 3500  },  //  8 m cells
-  { size: 4096, radius: 7000  },  // 16 m cells
-  { size: 8192, radius: 14000 },  // 32 m cells
+export const LEVELS = [
+  { size: 1024, radius: 1500 },
+  { size: 2048, radius: 3500 },
+  { size: 4096, radius: 7000 },
+  { size: 8192, radius: 14000 },
 ];
 
 const DEBUG_TINT = false;
@@ -120,7 +120,6 @@ export class Terrain {
 
     this._flush();
 
-    // Coarse levels first so the whole mountain appears with no holes.
     const want = this._wanted(cx, cz, 1).sort(
       (a, b) => b.l - a.l || a.d - b.d
     );
@@ -223,18 +222,14 @@ export class Terrain {
 
     // Elevation-based terrain coloring.
     for (let v = 0; v < M; v++) {
-
-      // Convert world height back to absolute elevation in feet.
       const elevationFt = (h[v] + ELEV0) * 3.28084;
 
-      // Gradual green-to-snow transition.
       const snowBlend = smooth(
         SNOW_START_FT,
         SNOW_FULL_FT,
         elevationFt
       );
 
-      // Steep slopes gradually become exposed rock.
       const slope = smooth(
         0.28,
         0.5,
@@ -282,6 +277,9 @@ export class Terrain {
       g,
       (DEBUG_TINT && this.tints[t.src]) || this.mat
     );
+
+    // Allow the terrain to receive directional-light shadows.
+    mesh.receiveShadow = true;
 
     mesh.position.set(t.i * t.size, 0, t.j * t.size);
 
