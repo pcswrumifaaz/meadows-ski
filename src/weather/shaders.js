@@ -79,8 +79,8 @@ void main() {
       if (lwc > 0.004 || S > 0.01) {
         float n1 = texture(tNoise, p * 0.0042 + uWind).r;
         float n2 = texture(tNoise, p * 0.019 + uWind * 4.5238).r;
-        float detail = clamp(0.25 + 1.5 * (0.65 * n1 + 0.35 * n2), 0.0, 1.7);
-        float ext = (0.1875 * lwc * detail + 0.0035 * pow(S, 0.9)) * uDensity;
+        float nv = texture(tNoise, vec3(p.x * 0.0042, p.y * 0.012, p.z * 0.0042) + uWind).r;
+        float detail = clamp(0.25 + 1.5 * (0.5 * n1 + 0.25 * n2 + 0.25 * nv), 0.0, 1.7);        float ext = (0.1875 * lwc * detail + 0.0035 * pow(S, 0.9)) * uDensity;
         vec2 fl = fieldAt(p + uSunDir * 220.0);
         float od = 0.1875 * fl.r * 2.55 * 220.0 * 2.0;
         float cosT = dot(rd, uSunDir);
