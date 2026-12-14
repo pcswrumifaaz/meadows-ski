@@ -39,7 +39,6 @@ const lifts = new LiftSystem(scene, terrain);
 const runs = new RunOverlay(scene, terrain);
 const seedParam = new URLSearchParams(location.search).get('seed');   // add ?seed=7 to the address to replay the same weather
 const weather = new Weather({ scene, renderer, camera, terrain, sun, hemi, seed: seedParam ? +seedParam : undefined });   // simulated December weather at 100x (T changes speed, N skips 6 h)
-terrain.setWeatherLighting(weather.pass.uniforms, weather.fieldTex); // terrain shares cloud/sun lighting from the volumetric pipeline
 const setOsm = d => { lifts.setData(d); runs.setData(d); };
 
 // Once ground exists under the origin, drop the camera onto it (runs once).
