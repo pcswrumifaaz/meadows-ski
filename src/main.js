@@ -20,8 +20,8 @@ scene.fog = new THREE.Fog(0xaec6dc, 6000, 22000);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 40000);
 camera.position.set(250, 300, 350);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
@@ -53,7 +53,7 @@ terrain.onTileLoaded = () => {
 };
 
 const hud = document.getElementById('hud');
-let msg = '';
+let msg = '', fps = 0, fpsFrames = 0, fpsSince = performance.now();
 navigator.storage?.persist?.(); // ask the browser not to evict baked terrain
 // Drop a terrain pack file (from the bake tool's Download) onto the page to restore baked lidar.
 addEventListener('dragover', e => e.preventDefault());
@@ -68,7 +68,7 @@ const tick = () => {
   trees.update();
   lifts.update();
   runs.update();
-  hud.textContent = 'Meadows Ski | ' + (msg ? msg + ' | ' : '') + terrain.stats() + ' | ' + trees.stats() + ' | ' + lifts.stats() + ' | ' + runs.stats();
+  hud.textContent = 'Meadows Ski | ' + (msg ? msg + ' | ' : '') + fps + ' FPS | volume ' + Math.round(weather.pass.scale * 100) + '% | ' + terrain.stats() + ' | ' + trees.stats() + ' | ' + lifts.stats() + ' | ' + runs.stats();
 };
 // New browser or address: fetch the baked packs that ship with the site (data/ next to index.html, or CONFIG.dataUrl), then start.
 const bases = [import.meta.env.BASE_URL + 'data/', CONFIG.dataUrl].filter(Boolean);
@@ -86,4 +86,16 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   lifts.animate(dt); weather.update(dt); controls.update(); weather.render();
+
+  // Adaptive volumetric resolution: lower GPU pixel cost under 40 FPS, recover slowly above 50.
+  fpsFrames++;
+  const now = performance.now(), elapsed = now - fpsSince;
+  if (elapsed >= 1000) {
+    fps = Math.round(fpsFrames * 1000 / elapsed);
+    fpsFrames = 0; fpsSince = now;
+    let scale = weather.pass.scale;
+    if (fps < 40 && scale > 0.35) scale = Math.max(0.35, scale - 0.05);
+    else if (fps > 50 && scale < 0.6) scale = Math.min(0.6, scale + 0.025);
+    if (scale !== weather.pass.scale) { weather.pass.scale = scale; weather.pass.resize(); }
+  }
 });
