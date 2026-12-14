@@ -1,4 +1,3 @@
-
 // Builds the 3D weather field the shader raymarches.
 // Channels (uint8):
 // R = liquid water content * 100 (g/m3)
@@ -441,8 +440,11 @@ export class FieldBuilder {
           : 0;
 
       // ------------------------------------------------------
-      // VERTICAL WEATHER FIELD
+      // VOLUMETRIC CLOUD FIELD
       // ------------------------------------------------------
+      // Evaluate the 3D field at every height, including just outside
+      // the old 2D base/top. This lets 3D noise actually reshape the
+      // cloud boundary instead of only decorating its interior.
 
       for (let j = 0; j < ny; j++) {
         const L = layers[j];
@@ -452,108 +454,142 @@ export class FieldBuilder {
 
         let lwc = 0;
 
-        if (
-          cloudy &&
-          m > 0 &&
-          L.z > base &&
-          L.z < top
-        ) {
+        if (cloudy) {
+          // Coordinates are tied to world-space altitude, not normalized
+          // cloud height. This prevents the noise from stretching when
+          // cloud depth changes and gives the sides real 3D structure.
+          const nx3 = px * 0.85;
+          const ny3 = (L.z - zB) * 0.00035;
+          const nz3 = pz * 0.85;
+
+          // Low-frequency 3D domain warp. Each axis is displaced
+          // independently so the cloud boundary folds and billows in
+          // X, Y and Z instead of forming vertically extruded columns.
+          const warpX = noise3(
+            nx3 + 4.1, ny3 + 1.7, nz3 - 2.3,
+            2, seed + 61
+          ) - 0.5;
+
+          const warpY = noise3(
+            nx3 - 3.2, ny3 + 5.4, nz3 + 1.1,
+            2, seed + 62
+          ) - 0.5;
+
+          const warpZ = noise3(
+            nx3 + 7.3, ny3 - 2.6, nz3 - 6.2,
+            2, seed + 63
+          ) - 0.5;
+
+          const wx = nx3 + warpX * 0.75;
+          const wy = ny3 + warpY * 0.48;
+          const wz = nz3 + warpZ * 0.75;
+
+          // Large billowing masses.
+          const large = fbm3(
+            wx, wy, wz,
+            seed + 10
+          );
+
+          // Medium-scale cauliflower-like lobes.
+          const medium = fbm3(
+            wx * 2.2 + 7,
+            wy * 1.8 - 2,
+            wz * 2.2 - 4,
+            seed + 30
+          );
+
+          // Fine erosion. Kept weaker because the field has 100 m
+          // vertical voxels and cannot represent arbitrarily tiny detail.
+          const fine = fbm3(
+            wx * 3.4 - 12,
+            wy * 2.6 + 3,
+            wz * 3.4 + 9,
+            seed + 50
+          );
+
+          // A separate 3D signal changes the cloud edge with altitude.
+          const edgeNoise = noise3(
+            wx * 1.35,
+            wy * 1.6,
+            wz * 1.35,
+            3,
+            seed + 70
+          );
+
+          const densityNoise =
+            large * 0.50 +
+            medium * 0.30 +
+            fine * 0.12 +
+            edgeNoise * 0.08;
+
+          // Independently deform the lower and upper boundaries in 3D.
+          // These are real displaced boundaries, not just density detail
+          // painted inside the original 2D envelope.
+          const baseDisplacement =
+            (large - 0.5) * 260 +
+            (medium - 0.5) * 120;
+
+          const topDisplacement =
+            (edgeNoise - 0.5) * 300 +
+            (fine - 0.5) * 110;
+
+          const deformedBase = base - baseDisplacement;
+          const deformedTop = top + topDisplacement;
+          const deformedDepth = Math.max(1, deformedTop - deformedBase);
+
+          const distanceToBoundary = Math.min(
+            L.z - deformedBase,
+            deformedTop - L.z
+          );
+
+          const boundaryMask = smooth(
+            -60,
+            120,
+            distanceToBoundary
+          );
+
+          // Turn the old horizontal coverage mask into a 3D mask.
+          // The 3D term breaks up the vertical wall at cloud edges.
+          const coverageField =
+            m + (large - 0.5) * 0.52 + (medium - 0.5) * 0.16;
+
+          const coverageMask = cover >= 0.98
+            ? 1
+            : smooth(0.16, 0.66, coverageField);
+
+          // Normalized height is used only for the broad atmospheric
+          // profile; it no longer determines the 3D noise coordinates.
           const height01 = clamp(
-            (L.z - base) / depth,
+            (L.z - deformedBase) / deformedDepth,
             0,
             1
           );
 
-          // True 3D sampling coordinates.
-          // X/Z provide horizontal variation.
-          // Y provides independent vertical variation.
-
-          const nx3 = px * 0.85;
-          const ny3 = height01 * 2.8;
-          const nz3 = pz * 0.85;
-
-          // --------------------------------------------------
-          // LARGE-SCALE 3D CLOUD STRUCTURE
-          // --------------------------------------------------
-
-          const large = fbm3(
-            nx3,
-            ny3,
-            nz3,
-            seed + 10
-          );
-
-          // --------------------------------------------------
-          // MEDIUM-SCALE TURBULENCE
-          // --------------------------------------------------
-
-          const medium = fbm3(
-            nx3 * 2.4 + 7,
-            ny3 * 1.8,
-            nz3 * 2.4 - 4,
-            seed + 30
-          );
-
-          // --------------------------------------------------
-          // SMALL-SCALE CLOUD DETAIL
-          // --------------------------------------------------
-
-          const fine = fbm3(
-            nx3 * 5.0 - 12,
-            ny3 * 3.5,
-            nz3 * 5.0 + 9,
-            seed + 50
-          );
-
-          // --------------------------------------------------
-          // VERTICAL STRUCTURE
-          // --------------------------------------------------
-
-          const verticalVariation =
-            noise3(
-              nx3 * 1.5,
-              ny3 * 4.5,
-              nz3 * 1.5,
-              6,
-              seed + 70
-            );
-
-          // Combine noise scales.
-          const densityNoise =
-            large * 0.52 +
-            medium * 0.28 +
-            fine * 0.12 +
-            verticalVariation * 0.08;
-
-          // Density modulation.
-          const density =
-            clamp(
-              (densityNoise - 0.32) * 2.0,
-              0.12,
-              1.35
-            );
-
-          // Vertical cloud profile.
-          // Softer cloud boundaries with internal variation.
           const verticalProfile =
             smooth(0.0, 0.10, height01) *
             smooth(1.0, 0.68, height01);
 
-          // Original atmospheric water-content profile.
-          const baseDensity =
-            Math.min(
-              1.1,
-              0.4 * 0.0022 * (L.z - base)
-            );
+          // Remove the artificial minimum density that previously filled
+          // every point inside the envelope. This allows real gaps and
+          // rounded, separated billows to form in the volume.
+          const density = smooth(
+            0.30,
+            0.57,
+            densityNoise
+          ) * 1.35;
 
-          // Final volumetric density.
+          const baseDensity = Math.min(
+            1.1,
+            0.4 * 0.0022 * Math.max(0, L.z - deformedBase)
+          );
+
           lwc =
             baseDensity *
             verticalProfile *
-            density *
-            m;
+            boundaryMask *
+            coverageMask *
+            density;
 
-          // Keep density in a physically reasonable range.
           lwc = clamp(lwc, 0, 1.1);
         }
 
