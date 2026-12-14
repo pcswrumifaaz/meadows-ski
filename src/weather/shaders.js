@@ -245,8 +245,7 @@ void main() {
     tScene = length(vP.xyz);
 
     // Apply directional lighting to terrain.
-    base = lightTerrain(sceneC, vUv, depth);
-  }
+base = sceneC;  }
 
   // ------------------------------------------------
   // Volumetric clouds, fog and precipitation
