@@ -26,7 +26,7 @@ export class Weather {
     this._refreshLocal(); this._beginBuild(); while (!this.builder.step(1e9)) { /* first field is built at once */ } this._publish();
     if (typeof document !== 'undefined' && panel) {
       this.panel = document.createElement('div'); Object.assign(this.panel.style, { position: 'fixed', top: '10px', right: '12px', color: '#fff', font: '12px/1.45 ui-monospace, Menlo, monospace', textShadow: '0 1px 3px #000a', whiteSpace: 'pre', pointerEvents: 'none', textAlign: 'right' }); document.body.appendChild(this.panel);
-      addEventListener('keydown', e => { if (e.key === 'v') this.volumetric = !this.volumetric; if (e.key === 'q') { const Q = [0.5, 0.75, 1]; this.pass.scale = Q[(Q.indexOf(this.pass.scale) + 1) % 3]; this.pass.resize(); } if (e.key === 't') this.timeScale = SPEEDS[(SPEEDS.indexOf(this.timeScale) + 1) % SPEEDS.length]; if (e.key === 'n') { this.simT += 6 * 3600; this.lastState = -1; } });
+      addEventListener('keydown', e => { if (e.key === 'v') this.volumetric = !this.volumetric; if (e.key === 'q') { const Q = [0.75, 0.9, 1]; this.pass.scale = Q[(Q.indexOf(this.pass.scale) + 1) % 3]; this.pass.resize(); } if (e.key === 't') this.timeScale = SPEEDS[(SPEEDS.indexOf(this.timeScale) + 1) % SPEEDS.length]; if (e.key === 'n') { this.simT += 6 * 3600; this.lastState = -1; } });
     }
     this._lights(); this._text();
   }
