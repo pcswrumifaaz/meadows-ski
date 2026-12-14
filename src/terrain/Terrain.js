@@ -11,7 +11,6 @@ export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell =
   { size: 4096, radius: 7000  },  // 16 m cells
   { size: 8192, radius: 14000 },  // 32 m cells
 ];
-const DEBUG_TINT = false; // use the same snow material for baked and fallback terrain tiles.
 const MAX_ACTIVE = 8, ELEV0 = CONFIG.origin.elevM, Q = N - 1, M = N * N;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q]; // main-grid vertex index along N, S, W, E edges
 const SNOW = [1, 1, 1], ROCK = [1, 1, 1];
@@ -33,7 +32,6 @@ export class Terrain {
   constructor(scene) {
     this.group = new THREE.Group(); scene.add(this.group);
     this.mat = makeTerrainMaterial(); // front faces only: skirts must face outward
-    this.tints = { baked: makeTerrainMaterial(0xff5a5a), aws: makeTerrainMaterial(0x5a8cff) };
     this.tiles = new Map(); this.loading = new Set(); this.failed = new Map();
     this.keep = new Set(); this.okMs = []; this.errors = 0; this.lastError = ''; this.onTileLoaded = null;
   }
@@ -118,7 +116,7 @@ export class Terrain {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     t.idx = new THREE.BufferAttribute(new Uint32Array(Q * Q * 6 + 4 * Q * 6), 1);
     g.setIndex(t.idx);
-    const mesh = new THREE.Mesh(g, (DEBUG_TINT && this.tints[t.src]) || this.mat);
+    const mesh = new THREE.Mesh(g, this.mat);
     mesh.position.set(t.i * t.size, 0, t.j * t.size);
     return mesh;
   }
