@@ -26,9 +26,12 @@ const TOP_ATTR = new THREE.BufferAttribute(TOP, 1);
 // Terrain uses the same live weather-light uniforms as the volumetric cloud shader.
 // Cloud optical depth toward the sun dims direct terrain light just as it dims cloud illumination.
 const TERRAIN_VERT = /* glsl */`
-varying vec3 vColor;
-varying vec3 vNormal;
-varying vec3 vWorldPosition;
+in vec3 position;
+in vec3 normal;
+in vec3 color;
+out vec3 vColor;
+out vec3 vNormal;
+out vec3 vWorldPosition;
 void main() {
   vec4 worldPosition = modelMatrix * vec4(position, 1.0);
   vWorldPosition = worldPosition.xyz;
@@ -40,9 +43,10 @@ void main() {
 const TERRAIN_FRAG = /* glsl */`
 precision highp float;
 precision highp sampler3D;
-varying vec3 vColor;
-varying vec3 vNormal;
-varying vec3 vWorldPosition;
+in vec3 vColor;
+in vec3 vNormal;
+in vec3 vWorldPosition;
+out vec4 outColor;
 uniform vec3 uTint;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -66,12 +70,13 @@ void main() {
   float diffuse = max(dot(n, sunDir), 0.0);
   vec3 lighting = uAmbient + uSunColor * cloudTransmittance * diffuse * 2.0;
   vec3 outgoingLight = vColor * uTint * lighting;
-  gl_FragColor = vec4(outgoingLight, 1.0);
+  outColor = vec4(outgoingLight, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
 const makeTerrainMaterial = (tint = 0xffffff) => new THREE.ShaderMaterial({
+  glslVersion: THREE.GLSL3,
   vertexShader: TERRAIN_VERT,
   fragmentShader: TERRAIN_FRAG,
   uniforms: {
