@@ -28,7 +28,6 @@ export class Weather {
       this.panel = document.createElement('div'); Object.assign(this.panel.style, { position: 'fixed', top: '10px', right: '12px', color: '#fff', font: '12px/1.45 ui-monospace, Menlo, monospace', textShadow: '0 1px 3px #000a', whiteSpace: 'pre', pointerEvents: 'none', textAlign: 'right' }); document.body.appendChild(this.panel);
       addEventListener('keydown', e => { if (e.key === 'v') this.volumetric = !this.volumetric; if (e.key === 'q') { const Q = [0.5, 0.75, 1]; this.pass.scale = Q[(Q.indexOf(this.pass.scale) + 1) % 3]; this.pass.resize(); } if (e.key === 't') this.timeScale = SPEEDS[(SPEEDS.indexOf(this.timeScale) + 1) % SPEEDS.length]; if (e.key === 'n') { this.simT += 6 * 3600; this.lastState = -1; } });
     }
-    this.weatherAmbient = new THREE.AmbientLight(0xffffff, 1); this.scene.add(this.weatherAmbient);
     this._lights(); this._text();
   }
 
@@ -69,20 +68,8 @@ export class Weather {
     const hor = new THREE.Vector3(lerp(0.03, 0.55, day) + 0.35 * warm * day, lerp(0.04, 0.68, day) + 0.08 * warm * day, lerp(0.07, 0.84, day) - 0.15 * warm * day).lerp(gray, cover * 0.85);
     u.uSkyZenith.value.copy(zen); u.uSkyHorizon.value.copy(hor); u.uAmbient.value.copy(hor).multiplyScalar(0.55 + 0.1 * day); u.uSunDir.value.set(...sun.dir);
     u.uSunColor.value.set(lerp(1, 1.0, 1 - warm), lerp(0.55, 0.93, 1 - warm), lerp(0.3, 0.82, 1 - warm)).multiplyScalar(1.3 * smooth(-1, 8, sun.elev) * (1 - 0.55 * cover));
-
-    // Feed the exact same weather sun and ambient values to Three.js scene lighting.
-    // Terrain remains MeshStandardMaterial; no custom terrain shader or cloud-shadow sampling.
-    if (this.sun) {
-      this.sun.position.set(...sun.dir.map(v => v * 1000));
-      this.sun.color.setRGB(u.uSunColor.value.x, u.uSunColor.value.y, u.uSunColor.value.z, THREE.LinearSRGBColorSpace);
-      this.sun.intensity = 1;
-    }
-    if (this.weatherAmbient) {
-      this.weatherAmbient.color.setRGB(u.uAmbient.value.x, u.uAmbient.value.y, u.uAmbient.value.z, THREE.LinearSRGBColorSpace);
-      this.weatherAmbient.intensity = 1;
-    }
-    if (this.hemi) this.hemi.intensity = 0;
-
+    if (this.sun) { this.sun.position.set(...sun.dir.map(v => v * 1000)); this.sun.intensity = 1.8 * smooth(-1, 8, sun.elev) * (1 - 0.6 * cover); }
+    if (this.hemi) this.hemi.intensity = 0.28 + 0.85 * day * (1 - 0.15 * cover);
     if (this.scene.fog) { this.scene.fog.color.setRGB(hor.x, hor.y, hor.z); this.scene.fog.near = 3000; this.scene.fog.far = lerp(26000, 6000, clamp((this.local.RH - 0.75) / 0.25, 0, 1) * 0.7 + clamp(this.local.S / 3, 0, 1) * 0.3); }
     if (this.scene.background && this.scene.background.isColor) this.scene.background.setRGB(hor.x, hor.y, hor.z);
     this.sunInfo = sun;
