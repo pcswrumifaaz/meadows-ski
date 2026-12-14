@@ -19,6 +19,7 @@ async function tx(mode, fn) {
 const here = () => JSON.stringify({ lat: CONFIG.origin.lat, lon: CONFIG.origin.lon, chunk: CHUNK_M });
 const mem = new Map();
 export const getChunk = (ci, cj) => mem.get(`${ci}_${cj}`);
+export const chunkKeys = () => Array.from(mem.keys());
 export const info = { ok: false, trees: 0, chunks: 0, status: 'not checked yet' };
 
 let loaded;
