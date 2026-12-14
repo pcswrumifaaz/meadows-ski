@@ -1,22 +1,25 @@
-// Draws baked trees as instanced meshes, one per 256 m chunk, with 3 levels of detail by distance.
-// Needs: terrain.getHeight / terrain.levelAt, camera, and a store with ready()/getChunk()/info (injectable for tests).
+// Draws the complete baked forest in 1 km batches. Each batch uses one instanced draw call
+// and swaps among four shared geometry LODs; it remains in the scene at every distance.
 import * as THREE from 'three';
 import * as defaultStore from './TreeStore.js';
 import { makeConifer } from './TreeModel.js';
 import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
-export const LOD = [{ max: 220 }, { max: 700 }, { max: 1800 }]; // meters from the camera to the chunk
-const BUILDS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
+export const LOD = [{ max: 160 }, { max: 420 }, { max: 1100 }, { max: Infinity }];
+const BATCH_CHUNKS = 4, BATCH_M = CH * BATCH_CHUNKS;
+const CLUSTERS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
+const LOD_BOUNDS = LOD.slice(0, -1).map(x => x.max);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-/** Slight elevation tint: a little darker and deeper green low down, a little lighter and bluer high up, neutral near 1750 m. Multiplies the tree colour. */
+
+/** Slight elevation tint: darker low down, lighter/bluer near treeline. */
 export function elevationTint(elevM) {
   const lo = clamp((1750 - elevM) / 350, 0, 1), hi = clamp((elevM - 1750) / 350, 0, 1);
   return [1 - 0.10 * lo - 0.03 * hi, 1 - 0.05 * lo + 0.04 * hi, 1 - 0.10 * lo + 0.12 * hi];
 }
 const hash = (x, z, s) => { const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
 
-/** Tree size from the detected crown radius r (m) and ground elevation (m). Heights are estimates, shrinking toward the treeline. */
+/** Tree size from detected crown radius and ground elevation. */
 export function treeSize(r, elevM) {
   const ef = clamp(1 - (elevM - 1850) / 700, 0.45, 1);
   return { height: clamp(8.5 * r, 2.5, 48) * ef, radius: clamp(1.3 * r, 0.7, 7) * (0.6 + 0.4 * ef) };
@@ -26,67 +29,140 @@ export class TreeField {
   constructor(scene, terrain, camera, store = defaultStore) {
     this.terrain = terrain; this.camera = camera; this.store = store;
     this.group = new THREE.Group(); scene.add(this.group);
-    this.geoms = [0, 1, 2].map(makeConifer);
-    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
-    this.chunks = new Map(); this.rebuilt = 0;
+    this.geoms = [0, 1, 2, 3].map(makeConifer);
+    // Trees are matte; front-face lighting is enough for the closed conifer geometry.
+    this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
+    this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
   }
 
-  _lodFor(dist, cur) {
-    const l = dist < LOD[0].max ? 0 : dist < LOD[1].max ? 1 : 2;
-    if (cur >= 0 && Math.abs(l - cur) === 1) { const b = LOD[Math.min(l, cur)].max; if (Math.abs(dist - b) < 0.12 * b) return cur; } // hysteresis
-    return l;
-  }
-
-  _prepare(ch, data) { // instance matrices + colors, sitting on the terrain; null if the ground is not loaded yet
-    const cx = (ch.ci + 0.5) * CH, cz = (ch.cj + 0.5) * CH, lvl = this.terrain.levelAt(cx, cz);
-    if (lvl === undefined) return false;
-    const n = data.length / 3, mats = new Float32Array(n * 16), cols = new Float32Array(n * 3);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    let sumY = 0;
-    for (let i = 0; i < n; i++) {
-      const x = ch.ci * CH + data[3 * i] / 10, z = ch.cj * CH + data[3 * i + 1] / 10, r = data[3 * i + 2] / 10;
-      const y = this.terrain.getHeight(x, z) ?? 0, sz = treeSize(r, y + ELEV0), v = 0.85 + 0.25 * hash(x, z, 2), tn = elevationTint(y + ELEV0);
-      p.set(x, y - 0.2, z); q.setFromAxisAngle(up, hash(x, z, 1) * Math.PI * 2); s.set(2 * sz.radius, sz.height, 2 * sz.radius);
-      m4.compose(p, q, s).toArray(mats, i * 16); cols.set([v * 0.95 * tn[0], v * tn[1], v * 0.95 * tn[2]], i * 3); sumY += y;
+  _indexStore() {
+    const keys = this.store.chunkKeys ? this.store.chunkKeys() : [];
+    for (const key of keys) {
+      const [ci, cj] = key.split('_').map(Number);
+      if (!Number.isFinite(ci) || !Number.isFinite(cj)) continue;
+      const bi = Math.floor(ci / BATCH_CHUNKS), bj = Math.floor(cj / BATCH_CHUNKS), id = `${bi}_${bj}`;
+      let batch = this.clusters.get(id);
+      if (!batch) {
+        batch = { bi, bj, sources: [], mesh: null, lod: -1, level: 99, n: 0, empty: false };
+        this.clusters.set(id, batch);
+      }
+      batch.sources.push({ ci, cj, key });
     }
-    ch.n = n; ch.mats = mats; ch.cols = cols; ch.lvl = lvl; ch.center = new THREE.Vector3(cx, n ? sumY / n : 0, cz);
+    this.indexed = true;
+  }
+
+  _distance(batch, cam) {
+    const x0 = batch.bi * BATCH_M, z0 = batch.bj * BATCH_M;
+    const dx = Math.max(x0 - cam.x, 0, cam.x - (x0 + BATCH_M));
+    const dz = Math.max(z0 - cam.z, 0, cam.z - (z0 + BATCH_M));
+    return Math.hypot(dx, dz);
+  }
+
+  _lodFor(dist, current) {
+    let lod = dist < LOD_BOUNDS[0] ? 0 : dist < LOD_BOUNDS[1] ? 1 : dist < LOD_BOUNDS[2] ? 2 : 3;
+    if (current >= 0 && lod !== current) {
+      const boundary = LOD_BOUNDS[Math.min(lod, current)];
+      if (Number.isFinite(boundary) && Math.abs(dist - boundary) < boundary * 0.14) return current;
+    }
+    return lod;
+  }
+
+  _buildBatch(batch) {
+    let total = 0, level = 0;
+    const sources = [];
+    for (const src of batch.sources) {
+      const data = this.store.getChunk(src.ci, src.cj);
+      if (!data || !data.length) continue;
+      const lvl = this.terrain.levelAt((src.ci + 0.5) * CH, (src.cj + 0.5) * CH);
+      if (lvl === undefined) return false; // wait until terrain for every source chunk is available
+      level = Math.max(level, lvl);
+      total += data.length / 3;
+      sources.push({ ...src, data });
+    }
+    if (!total) { batch.empty = true; return true; }
+
+    const matrices = new Float32Array(total * 16), colors = new Float32Array(total * 3);
+    const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion();
+    const scale = new THREE.Vector3(), position = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    let count = 0, sumY = 0;
+    for (const src of sources) {
+      const { ci, cj, data } = src;
+      for (let i = 0; i < data.length; i += 3) {
+        const x = ci * CH + data[i] / 10, z = cj * CH + data[i + 1] / 10, radius = data[i + 2] / 10;
+        const y = this.terrain.getHeight(x, z);
+        if (y === undefined) continue;
+        const size = treeSize(radius, y + ELEV0), variation = 0.85 + 0.25 * hash(x, z, 2), tint = elevationTint(y + ELEV0);
+        position.set(x, y - 0.2, z);
+        rotation.setFromAxisAngle(up, hash(x, z, 1) * Math.PI * 2);
+        scale.set(2 * size.radius, size.height, 2 * size.radius);
+        matrix.compose(position, rotation, scale).toArray(matrices, count * 16);
+        colors[count * 3] = variation * 0.95 * tint[0];
+        colors[count * 3 + 1] = variation * tint[1];
+        colors[count * 3 + 2] = variation * 0.95 * tint[2];
+        sumY += y; count++;
+      }
+    }
+    if (!count) { batch.empty = true; return true; }
+
+    const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
+    const mesh = new THREE.InstancedMesh(this.geoms[3], this.mat, count);
+    mesh.instanceMatrix.array.set(count === total ? matrices : matrices.subarray(0, count * 16));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(count === total ? colors : colors.slice(0, count * 3), 3);
+    mesh.frustumCulled = true;
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, sumY / count + 20, cz), BATCH_M * 0.7072 + 65);
+
+    if (batch.mesh) {
+      this.group.remove(batch.mesh);
+      batch.mesh.dispose?.();
+    }
+    this.group.add(mesh);
+    batch.mesh = mesh; batch.n = count; batch.level = level; batch.lod = 3; batch.empty = false;
+    this.builtTrees += count; this.rebuilt++;
     return true;
   }
 
-  _show(ch, lod) {
-    if (ch.mesh) { this.group.remove(ch.mesh); ch.mesh.dispose(); }
-    const m = new THREE.InstancedMesh(this.geoms[lod], this.mat, ch.n);
-    m.instanceMatrix.array.set(ch.mats); m.instanceMatrix.needsUpdate = true;
-    m.instanceColor = new THREE.InstancedBufferAttribute(ch.cols.slice(), 3);
-    m.boundingSphere = new THREE.Sphere(ch.center, CH * 0.75 + 60); // chunk-wide sphere for frustum culling
-    this.group.add(m); ch.mesh = m; ch.lod = lod;
-  }
-
   update() {
-    const st = this.store; st.ready(); if (!st.info.ok) return;
-    const cam = this.camera.position, R = LOD[2].max, want = new Set(); let budget = BUILDS_PER_UPDATE;
-    const dist = (ci, cj) => Math.hypot(Math.max(ci * CH - cam.x, 0, cam.x - (ci + 1) * CH), Math.max(cj * CH - cam.z, 0, cam.z - (cj + 1) * CH));
-    const near = [];
-    for (let ci = Math.floor((cam.x - R) / CH); ci <= Math.floor((cam.x + R) / CH); ci++)
-      for (let cj = Math.floor((cam.z - R) / CH); cj <= Math.floor((cam.z + R) / CH); cj++) {
-        const d = dist(ci, cj), data = st.getChunk(ci, cj);
-        if (d <= R && data && data.length) near.push({ ci, cj, d, data, key: `${ci}_${cj}` });
+    const st = this.store;
+    if (!st.info.ok) { st.ready(); return; }
+    if (!this.indexed) this._indexStore();
+
+    const cam = this.camera.position, pending = [], refinements = [];
+    for (const batch of this.clusters.values()) {
+      const d = this._distance(batch, cam);
+      if (!batch.mesh && !batch.empty) {
+        const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
+        if (this.terrain.levelAt(cx, cz) !== undefined) pending.push({ batch, d });
+        continue;
       }
-    near.sort((a, b) => a.d - b.d);
-    for (const c of near) {
-      want.add(c.key); let ch = this.chunks.get(c.key);
-      if (!ch) { if (budget <= 0) continue; ch = { ci: c.ci, cj: c.cj, lod: -1, mesh: null }; if (!this._prepare(ch, c.data)) continue; this.chunks.set(c.key, ch); budget--; }
-      else if (budget > 0 && this.terrain.levelAt((c.ci + 0.5) * CH, (c.cj + 0.5) * CH) < ch.lvl) { if (this._prepare(ch, c.data)) { ch.lod = -1; this.rebuilt++; budget--; } } // finer ground arrived: re-seat trees
-      const lod = this._lodFor(c.d, ch.lod); if (lod !== ch.lod) this._show(ch, lod);
+      if (!batch.mesh) continue;
+      const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
+      const level = this.terrain.levelAt(cx, cz);
+      if (level !== undefined && level < batch.level) refinements.push({ batch, d });
+      const lod = this._lodFor(d, batch.lod);
+      if (lod !== batch.lod) { batch.mesh.geometry = this.geoms[lod]; batch.lod = lod; }
     }
-    for (const [k, ch] of this.chunks) {
-      const [ci, cj] = k.split('_').map(Number);
-      if (!want.has(k) && dist(ci, cj) > R * 1.15) { if (ch.mesh) { this.group.remove(ch.mesh); ch.mesh.dispose(); } this.chunks.delete(k); }
+
+    // Build nearest batches first, gradually filling in the entire baked forest without a single-frame spike.
+    pending.sort((a, b) => a.d - b.d);
+    refinements.sort((a, b) => a.d - b.d);
+    let budget = CLUSTERS_PER_UPDATE;
+    for (const item of pending) {
+      if (budget <= 0) break;
+      if (this._buildBatch(item.batch)) budget--;
+    }
+    for (const item of refinements) {
+      if (budget <= 0) break;
+      if (this._buildBatch(item.batch)) budget--;
     }
   }
 
   stats() {
-    let n = 0; for (const ch of this.chunks.values()) n += ch.mesh ? ch.n : 0;
-    return `trees ${n} in ${this.chunks.size} chunks, store: ${this.store.info.status} [${Math.round(this.store.info.trees)}]`;
+    let trees = 0, visibleBatches = 0, lod0 = 0, lod1 = 0, lod2 = 0, lod3 = 0;
+    for (const batch of this.clusters.values()) if (batch.mesh) {
+      trees += batch.n; visibleBatches++;
+      if (batch.lod === 0) lod0++; else if (batch.lod === 1) lod1++; else if (batch.lod === 2) lod2++; else lod3++;
+    }
+    return `trees ${trees}/${Math.round(this.store.info.trees)} in ${visibleBatches}/${this.clusters.size} batches, LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
   }
 }
