@@ -50,17 +50,15 @@ function addBoxPart(parts, size, center, rotation = new THREE.Euler()) {
   parts.push(g);
 }
 function addBeamPart(parts, a, b, thickness, depth = thickness) {
-  const start = new THREE.Vector3(a[0], a[1], a[2]), end = new THREE.Vector3(b[0], b[1], b[2]);
-  const delta = end.sub(start), len = delta.length();
+  const start = new THREE.Vector3(a[0], a[1], a[2]);
+  const end = new THREE.Vector3(b[0], b[1], b[2]);
+  const delta = end.clone().sub(start);
+  const len = delta.length();
   if (len < 0.001) return;
   _q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), delta.normalize());
   _scale.set(len, thickness, depth);
+  const mid = start.add(end).multiplyScalar(0.5);
   const g = UNIT_BOX.clone();
-  g.applyMatrix4(new THREE.Matrix4().compose(start.add(end.addVectors(start, new THREE.Vector3(0, 0, 0))).addScaledVector(delta, len * 0.5), _q, _scale));
-  // Recompute the centre directly; addBeamPart is used only for straight structural members.
-  const mid = new THREE.Vector3((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5);
-  g.identity(); // identity() resets the transformed geometry before applying the correct matrix.
-  _scale.set(len, thickness, depth);
   g.applyMatrix4(new THREE.Matrix4().compose(mid, _q, _scale));
   parts.push(g);
 }
@@ -316,7 +314,6 @@ export class LiftSystem {
       new THREE.TorusGeometry(0.27, 0.045, 7, 16),
       (() => { const g = new THREE.CylinderGeometry(0.19, 0.19, 0.22, 12); g.rotateX(Math.PI / 2); return g; })()
     ]);
-    SHARED_GEOMETRIES.add(sheaveGeo);
     if (wheelMatrices.length) {
       const wheels = new THREE.InstancedMesh(sheaveGeo, M.sheave, wheelMatrices.length);
       wheels.castShadow = true;
