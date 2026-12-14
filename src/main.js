@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Terrain } from './terrain/Terrain.js';
 import { importPack } from './terrain/BakedStore.js';
 import { importPack as importTrees } from './vegetation/TreeStore.js';
 import { TreeField } from './vegetation/TreeField.js';
+import { SkiController } from './skiing/SkiController.js';
 import { LiftSystem } from './lifts/LiftSystem.js';
 import { RunOverlay } from './lifts/RunOverlay.js';
 import { fetchOsm } from './lifts/osmData.js';
@@ -31,9 +31,8 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.position.set(600, 900, 400);
 scene.add(sun);
 
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.maxPolarAngle = Math.PI * 0.49;
 const terrain = new Terrain(scene);
+const skier = new SkiController(scene, camera, terrain, renderer.domElement);
 const trees = new TreeField(scene, terrain, camera);
 const lifts = new LiftSystem(scene, terrain);
 const runs = new RunOverlay(scene, terrain);
@@ -41,19 +40,11 @@ const seedParam = new URLSearchParams(location.search).get('seed');   // add ?se
 const weather = new Weather({ scene, renderer, camera, terrain, sun, hemi, seed: seedParam ? +seedParam : undefined, panel: false });   // compact HUD owns the visible weather panel
 const setOsm = d => { lifts.setData(d); runs.setData(d); trees.setClearingRuns(d.runs || []); };
 
-// Once ground exists under the origin, drop the camera onto it (runs once).
-let placed = false;
-terrain.onTileLoaded = () => {
-  if (placed) return;
-  const h = terrain.getHeight(0, 0);
-  if (h === undefined) return;
-  placed = true;
-  controls.target.set(0, h, 0);
-  camera.position.set(250, h + 200, 350);
-};
+// Spawn the skier as soon as the first terrain tile covers the lodge area.
+terrain.onTileLoaded = () => { skier.placeAtSpawn(0, 0); };
 
-const hud = document.getElementById('hud');
 const hudEls = {
+  ski: document.getElementById('hud-ski'),
   fps: document.getElementById('hud-fps'),
   weather: document.getElementById('hud-weather'),
   weatherSub: document.getElementById('hud-weather-sub'),
@@ -84,7 +75,7 @@ addEventListener('drop', async e => {
   try { msg = f.name.includes('trees') ? `Imported ${await importTrees(f)} tree chunks. Reload the page.` : `Imported ${await importPack(f)} baked tiles. Reload the page.`; } catch (err) { msg = 'Import failed: ' + err.message; }
 });
 const tick = () => {
-  terrain.update(controls.target.x, controls.target.z);
+  terrain.update(skier.position.x, skier.position.z);
   trees.update();
   lifts.update();
   runs.update();
@@ -98,6 +89,7 @@ const tick = () => {
   hudEls.fps.textContent = `${fps || '—'} FPS`;
   hudEls.weather.textContent = weather.stats();
   hudEls.weatherSub.textContent = `${visibility} visibility · ${windMph} mph wind · ${precipitation}`;
+  hudEls.ski.textContent = skier.stats();
   hudEls.status.textContent = msg || (terrain.tiles.size ? `${terrain.tiles.size} terrain tiles loaded` : 'Loading resort data…');
 
   hudEls.terrain.textContent = terrain.stats();
@@ -122,7 +114,7 @@ addEventListener('resize', () => {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
-  lifts.animate(dt); weather.update(dt); controls.update(); weather.render();
+  skier.update(dt); lifts.animate(dt); weather.update(dt); weather.render();
 
   // Adaptive volumetric resolution: lower GPU pixel cost under 40 FPS, recover slowly above 50.
   fpsFrames++;
