@@ -21,7 +21,7 @@ export class RunOverlay {
 
   setData(data) {
     for (const it of this.items) if (it.mesh) this._free(it);
-    const mk = (r, outline) => ({ run: r, outline, mesh: null, lvl: 99 });
+    const mk = (r, outline) => ({ run: r, outline, pts: resample(r.line, SAMPLE), mesh: null, lvl: 99 });
     this.items = [...(data.runs || []).filter(r => r.line.length >= 2).map(r => mk(r, false)), ...(data.areas || []).filter(r => r.line.length >= 3).map(r => mk(r, true))];
   }
   _free(it) { this.group.remove(it.mesh); it.mesh.geometry.dispose(); it.mesh = null; }
@@ -30,7 +30,7 @@ export class RunOverlay {
     let budget = BUILDS_PER_UPDATE;
     for (const it of this.items) {
       if (budget <= 0) break;
-      const pts = resample(it.run.line, SAMPLE); let lvl = 0, ok = true;
+      const pts = it.pts; let lvl = 0, ok = true;
       for (const p of pts) { const l = this.terrain.levelAt(p[0], p[1]); if (l === undefined) { ok = false; break; } lvl = Math.max(lvl, l); }
       if (!ok || (it.mesh && lvl >= it.lvl)) continue;
       const mesh = this._ribbon(pts, it.outline ? OUTLINE : WIDTH, COLORS[it.run.difficulty] ?? COLORS['']); if (!mesh) continue;
