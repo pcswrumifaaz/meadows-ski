@@ -1,19 +1,29 @@
-// Third-person ski controller: slope gravity, carving, braking, jumping, and drag-look camera.
+// Third-person ski controller with slope physics, speed-dependent carving, terrain alignment,
+// and a procedurally articulated skier. Coordinates: skier faces local -Z; world Y is up.
 import * as THREE from 'three';
 
 const G = 9.81;
-const MAX_SPEED = 34; // m/s
-const SAMPLE = 4;
-
+const MAX_SPEED = 32;          // m/s
+const HEIGHT_SAMPLE = 4;       // terrain gradient sample spacing, metres
+const SUBSTEP = 1 / 60;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const expApproach = (current, target, rate, dt) => THREE.MathUtils.lerp(current, target, 1 - Math.exp(-rate * dt));
+const damp = (a, b, rate, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-rate * dt));
+
+function makeCapsule(radius, length, material, radial = 9) {
+  const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 4, radial), material);
+  mesh.position.y = -length * 0.5;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
 export class SkiController {
   constructor(scene, camera, terrain, domElement) {
     this.camera = camera;
     this.terrain = terrain;
     this.domElement = domElement;
-    this.position = new THREE.Vector3(0, 0, 0);
+
+    this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
     this.heading = 0;
     this.verticalVelocity = 0;
@@ -21,14 +31,18 @@ export class SkiController {
     this.ready = false;
     this.speedKmh = 0;
     this.spawn = new THREE.Vector3();
+    this.normal = new THREE.Vector3(0, 1, 0);
     this.keys = new Set();
     this.jumpQueued = false;
     this.steer = 0;
+    this.turnRate = 0;
     this.cameraYawOffset = 0;
-    this.cameraPitch = 0.22;
+    this.cameraPitch = 0.20;
     this.cameraDistance = 9;
     this.pointerId = null;
     this.lastPointer = null;
+    this.time = 0;
+    this.landingPulse = 0;
 
     this.root = new THREE.Group();
     this.root.visible = false;
@@ -38,13 +52,18 @@ export class SkiController {
     this._buildSkier();
 
     this._onKeyDown = e => {
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyR'].includes(e.code)) e.preventDefault();
+      if (['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyR'].includes(e.code)) e.preventDefault();
       if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
       if (e.code === 'KeyR' && !e.repeat) this.reset();
       this.keys.add(e.code);
     };
     this._onKeyUp = e => this.keys.delete(e.code);
-    this._onBlur = () => { this.keys.clear(); this.pointerId = null; this.lastPointer = null; };
+    this._onBlur = () => {
+      this.keys.clear();
+      this.pointerId = null;
+      this.lastPointer = null;
+      this.domElement.style.cursor = 'grab';
+    };
     this._onPointerDown = e => {
       if (e.button !== 0) return;
       this.pointerId = e.pointerId;
@@ -54,15 +73,21 @@ export class SkiController {
     };
     this._onPointerMove = e => {
       if (this.pointerId !== e.pointerId || !this.lastPointer) return;
-      const dx = e.clientX - this.lastPointer.x, dy = e.clientY - this.lastPointer.y;
+      const dx = e.clientX - this.lastPointer.x;
+      const dy = e.clientY - this.lastPointer.y;
       this.lastPointer = { x: e.clientX, y: e.clientY };
-      this.cameraYawOffset -= dx * 0.006;
-      this.cameraPitch = clamp(this.cameraPitch + dy * 0.004, -0.08, 0.82);
+      this.cameraYawOffset -= dx * 0.0055;
+      this.cameraPitch = clamp(this.cameraPitch + dy * 0.0035, -0.10, 0.72);
     };
     this._onPointerUp = e => {
       if (this.pointerId !== e.pointerId) return;
-      this.pointerId = null; this.lastPointer = null;
+      this.pointerId = null;
+      this.lastPointer = null;
       this.domElement.style.cursor = 'grab';
+    };
+    this._onWheel = e => {
+      e.preventDefault();
+      this.cameraDistance = clamp(this.cameraDistance + Math.sign(e.deltaY) * Math.min(1.5, Math.abs(e.deltaY) * 0.003), 5.5, 15);
     };
 
     addEventListener('keydown', this._onKeyDown);
@@ -72,51 +97,153 @@ export class SkiController {
     this.domElement.addEventListener('pointermove', this._onPointerMove);
     this.domElement.addEventListener('pointerup', this._onPointerUp);
     this.domElement.addEventListener('pointercancel', this._onPointerUp);
+    this.domElement.addEventListener('wheel', this._onWheel, { passive: false });
     this.domElement.style.touchAction = 'none';
     this.domElement.style.cursor = 'grab';
+
+    this._forward = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+    this._up = new THREE.Vector3();
+    this._back = new THREE.Vector3();
+    this._basis = new THREE.Matrix4();
+    this._targetQuaternion = new THREE.Quaternion();
+    this._cameraTarget = new THREE.Vector3();
+    this._cameraDesired = new THREE.Vector3();
   }
 
   _buildSkier() {
-    const skiMat = new THREE.MeshStandardMaterial({ color: 0x202b36, roughness: 0.42, metalness: 0.18 });
-    const topMat = new THREE.MeshStandardMaterial({ color: 0xf06a32, roughness: 0.72 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x182b42, roughness: 0.85 });
-    const helmetMat = new THREE.MeshStandardMaterial({ color: 0xe8f2f8, roughness: 0.35, metalness: 0.08 });
-    const bootMat = new THREE.MeshStandardMaterial({ color: 0x111820, roughness: 0.65 });
+    const mat = {
+      jacket: new THREE.MeshStandardMaterial({ color: 0xe65b2f, roughness: 0.78 }),
+      pants: new THREE.MeshStandardMaterial({ color: 0x172a40, roughness: 0.9 }),
+      dark: new THREE.MeshStandardMaterial({ color: 0x101820, roughness: 0.62 }),
+      helmet: new THREE.MeshStandardMaterial({ color: 0xe9f2f6, roughness: 0.38 }),
+      lens: new THREE.MeshStandardMaterial({ color: 0x172b39, metalness: 0.42, roughness: 0.22 }),
+      glove: new THREE.MeshStandardMaterial({ color: 0x202932, roughness: 0.8 }),
+      trim: new THREE.MeshStandardMaterial({ color: 0xf4f7f8, roughness: 0.65 }),
+      ski: new THREE.MeshStandardMaterial({ color: 0x202d3a, roughness: 0.38, metalness: 0.18 }),
+      skiTop: new THREE.MeshStandardMaterial({ color: 0xe65b2f, roughness: 0.52 }),
+      binding: new THREE.MeshStandardMaterial({ color: 0xcbd4dc, roughness: 0.42, metalness: 0.35 })
+    };
 
-    const skiGeo = new THREE.BoxGeometry(0.13, 0.055, 2.05);
-    for (const x of [-0.19, 0.19]) {
-      const ski = new THREE.Mesh(skiGeo, skiMat);
-      ski.position.set(x, 0.07, 0.03);
-      this.skier.add(ski);
-    }
-    const bootGeo = new THREE.BoxGeometry(0.19, 0.18, 0.28);
-    for (const x of [-0.19, 0.19]) {
-      const boot = new THREE.Mesh(bootGeo, bootMat);
-      boot.position.set(x, 0.19, 0.02);
-      this.skier.add(boot);
-    }
+    // Long, tapered skis with rounded upturned tips, bindings and boots.
+    const skiShape = new THREE.Shape();
+    skiShape.moveTo(-0.075, -1.12);
+    skiShape.lineTo(0.075, -1.12);
+    skiShape.lineTo(0.082, 0.88);
+    skiShape.quadraticCurveTo(0.085, 1.17, 0, 1.29);
+    skiShape.quadraticCurveTo(-0.085, 1.17, -0.082, 0.88);
+    skiShape.lineTo(-0.075, -1.12);
+    const skiGeo = new THREE.ExtrudeGeometry(skiShape, {
+      depth: 0.045, bevelEnabled: true, bevelSegments: 2,
+      steps: 1, bevelSize: 0.012, bevelThickness: 0.009, curveSegments: 5
+    });
+    skiGeo.rotateX(-Math.PI / 2);
+    const skis = [];
+    const legs = [];
+    const bootGeo = new THREE.BoxGeometry(0.19, 0.18, 0.31);
+    const bindingGeo = new THREE.BoxGeometry(0.15, 0.10, 0.35);
 
-    const legs = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.42, 3, 7), pantsMat);
-    legs.position.set(0, 0.57, 0.04);
-    this.skier.add(legs);
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.48, 4, 8), topMat);
-    torso.position.set(0, 1.13, 0.03);
-    torso.rotation.x = -0.16;
-    this.skier.add(torso);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), helmetMat);
-    head.position.set(0, 1.67, -0.015);
-    this.skier.add(head);
-    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.055, 0.045), skiMat);
-    goggles.position.set(0, 1.69, -0.15);
-    this.skier.add(goggles);
-
-    const poleGeo = new THREE.CylinderGeometry(0.012, 0.018, 1.05, 5);
     for (const side of [-1, 1]) {
-      const pole = new THREE.Mesh(poleGeo, skiMat);
-      pole.position.set(side * 0.39, 0.79, -0.02);
-      pole.rotation.z = side * -0.18;
-      pole.rotation.x = -0.12;
-      this.skier.add(pole);
+      const skiRig = new THREE.Group();
+      skiRig.position.set(side * 0.19, 0.035, 0);
+      const board = new THREE.Mesh(skiGeo, mat.ski);
+      board.castShadow = true;
+      skiRig.add(board);
+      const topStripe = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.012, 0.68), mat.skiTop);
+      topStripe.position.set(0, 0.055, -0.22);
+      skiRig.add(topStripe);
+      const binding = new THREE.Mesh(bindingGeo, mat.binding);
+      binding.position.set(0, 0.105, 0.03);
+      skiRig.add(binding);
+      this.skier.add(skiRig);
+      skis.push(skiRig);
+
+      const boot = new THREE.Mesh(bootGeo, mat.dark);
+      boot.position.set(side * 0.19, 0.17, -0.01);
+      this.skier.add(boot);
+
+      const upper = new THREE.Group();
+      upper.position.set(side * 0.17, 0.78, 0.015);
+      upper.add(makeCapsule(0.105, 0.34, mat.pants));
+      this.skier.add(upper);
+      const lower = new THREE.Group();
+      lower.position.y = -0.35;
+      upper.add(lower);
+      lower.add(makeCapsule(0.078, 0.34, mat.pants));
+      legs.push({ upper, lower, side });
+    }
+    this.skiRigs = skis;
+    this.legs = legs;
+
+    // Pelvis and articulated torso.
+    this.pelvis = new THREE.Group();
+    this.pelvis.position.y = 0.78;
+    this.skier.add(this.pelvis);
+    const hips = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.23, 0.25), mat.pants);
+    hips.position.y = -0.01;
+    this.pelvis.add(hips);
+
+    this.torso = new THREE.Group();
+    this.torso.position.y = 0.08;
+    this.pelvis.add(this.torso);
+    this.torso.add(makeCapsule(0.225, 0.43, mat.jacket, 10));
+    const jacketHem = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.27), mat.jacket);
+    jacketHem.position.y = -0.08;
+    this.torso.add(jacketHem);
+
+    const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.52, 0.012), mat.trim);
+    zipper.position.set(0, 0.015, -0.218);
+    this.torso.add(zipper);
+    const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.36, 0.13), mat.dark);
+    backpack.position.set(0, 0.13, 0.22);
+    this.torso.add(backpack);
+
+    // Head, helmet shell, goggles and face covering.
+    this.head = new THREE.Group();
+    this.head.position.set(0, 0.66, -0.015);
+    this.torso.add(this.head);
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.142, 14, 12), mat.glove);
+    this.head.add(face);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.68), mat.helmet);
+    helmet.position.y = 0.055;
+    this.head.add(helmet);
+    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.255, 0.064, 0.052), mat.lens);
+    goggles.position.set(0, 0.015, -0.125);
+    this.head.add(goggles);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.13, 8), mat.jacket);
+    neck.position.set(0, -0.15, 0);
+    this.torso.add(neck);
+
+    // Shoulder, elbow and hand pivots with poles attached at the grips.
+    this.arms = [];
+    const poleGeo = new THREE.CylinderGeometry(0.009, 0.014, 1.12, 7);
+    const basketGeo = new THREE.TorusGeometry(0.045, 0.007, 5, 10);
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.255, 0.43, -0.015);
+      this.torso.add(shoulder);
+      shoulder.add(makeCapsule(0.075, 0.31, mat.jacket));
+      const elbow = new THREE.Group();
+      elbow.position.y = -0.31;
+      shoulder.add(elbow);
+      elbow.add(makeCapsule(0.061, 0.29, mat.jacket));
+      const hand = new THREE.Group();
+      hand.position.set(0, -0.30, -0.015);
+      elbow.add(hand);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.075, 9, 8), mat.glove);
+      hand.add(glove);
+
+      const pole = new THREE.Group();
+      pole.position.set(0, -0.025, -0.015);
+      hand.add(pole);
+      const shaft = new THREE.Mesh(poleGeo, mat.binding);
+      shaft.position.y = -0.53;
+      shaft.rotation.x = 0.24;
+      pole.add(shaft);
+      const basket = new THREE.Mesh(basketGeo, mat.dark);
+      basket.position.set(0, -1.035, -0.25);
+      pole.add(basket);
+      this.arms.push({ shoulder, elbow, hand, pole, side });
     }
   }
 
@@ -130,9 +257,8 @@ export class SkiController {
     this.verticalVelocity = 0;
     this.grounded = true;
     this.ready = true;
-    this.root.position.copy(this.position);
-    this.root.rotation.y = -this.heading;
     this.root.visible = true;
+    this._alignToTerrain(1 / 60);
     this._updateCamera(1);
     return true;
   }
@@ -147,84 +273,111 @@ export class SkiController {
     this.verticalVelocity = 0;
     this.heading = 0;
     this.grounded = true;
+    this.landingPulse = 0;
   }
 
-  _slope(x, z, centerHeight) {
-    const l = this.terrain.getHeight(x - SAMPLE, z), r = this.terrain.getHeight(x + SAMPLE, z);
-    const n = this.terrain.getHeight(x, z - SAMPLE), s = this.terrain.getHeight(x, z + SAMPLE);
+  _sampleSlope(x, z, centerHeight) {
+    const e = HEIGHT_SAMPLE;
+    const left = this.terrain.getHeight(x - e, z);
+    const right = this.terrain.getHeight(x + e, z);
+    const back = this.terrain.getHeight(x, z - e);
+    const front = this.terrain.getHeight(x, z + e);
     let gx = 0, gz = 0;
-    if (l !== undefined && r !== undefined) gx = (r - l) / (2 * SAMPLE);
-    else if (r !== undefined) gx = (r - centerHeight) / SAMPLE;
-    else if (l !== undefined) gx = (centerHeight - l) / SAMPLE;
-    if (n !== undefined && s !== undefined) gz = (s - n) / (2 * SAMPLE);
-    else if (s !== undefined) gz = (s - centerHeight) / SAMPLE;
-    else if (n !== undefined) gz = (centerHeight - n) / SAMPLE;
+    if (left !== undefined && right !== undefined) gx = (right - left) / (2 * e);
+    else if (right !== undefined) gx = (right - centerHeight) / e;
+    else if (left !== undefined) gx = (centerHeight - left) / e;
+    if (back !== undefined && front !== undefined) gz = (front - back) / (2 * e);
+    else if (front !== undefined) gz = (front - centerHeight) / e;
+    else if (back !== undefined) gz = (centerHeight - back) / e;
     return { gx, gz };
   }
 
-  update(dt) {
-    dt = Math.min(Math.max(dt, 0), 0.04);
-    if (!this.ready) { this._updateCamera(dt); return; }
-
+  _step(dt) {
+    if (!this.ready) return;
     const ground = this.terrain.getHeight(this.position.x, this.position.z);
-    if (ground === undefined) { this._updateCamera(dt); return; }
-    if (!this.grounded && this.position.y <= ground + 0.12 && this.verticalVelocity <= 0) {
+    if (ground === undefined) return;
+
+    if (!this.grounded && this.verticalVelocity <= 0 && this.position.y <= ground + 0.06) {
       this.position.y = ground;
       this.verticalVelocity = 0;
       this.grounded = true;
+      this.landingPulse = 1;
     }
     if (this.grounded) this.position.y = ground;
 
     const steerInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     const braking = this.keys.has('KeyS');
-    const tuck = this.keys.has('KeyW') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    let vx = this.velocity.x, vz = this.velocity.z;
+    const pushing = this.keys.has('KeyW');
+    const tuck = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    let vx = this.velocity.x;
+    let vz = this.velocity.z;
     let speed = Math.hypot(vx, vz);
 
     if (this.grounded) {
-      const slope = this._slope(this.position.x, this.position.z, ground);
-      vx += -slope.gx * G * dt;
-      vz += -slope.gz * G * dt;
+      const slope = this._sampleSlope(this.position.x, this.position.z, ground);
+      const gradeScale = 1 / (1 + slope.gx * slope.gx + slope.gz * slope.gz);
+      // Gravity projected onto the local terrain tangent plane.
+      vx += -slope.gx * G * gradeScale * dt;
+      vz += -slope.gz * G * gradeScale * dt;
     }
 
-    const turnRate = 0.35 + 1.05 * clamp(speed / 12, 0, 1);
-    const turn = steerInput * turnRate * dt * (this.grounded ? 1 : 0.35);
-    if (Math.abs(turn) > 0) {
-      const c = Math.cos(turn), s = Math.sin(turn);
-      const rx = vx * c - vz * s, rz = vx * s + vz * c;
-      vx = rx; vz = rz;
-      this.heading += turn;
-    }
-
-    if (this.keys.has('KeyW') && speed < MAX_SPEED) {
-      const forwardX = Math.sin(this.heading), forwardZ = -Math.cos(this.heading);
-      vx += forwardX * 2.7 * dt;
-      vz += forwardZ * 2.7 * dt;
-    }
-
-    const drag = braking ? 7.2 : tuck ? 0.035 : 0.16;
-    const damping = Math.exp(-drag * dt);
-    vx *= damping; vz *= damping;
+    // Carving: rotate the travel vector at a speed-dependent yaw rate. At low speed
+    // steering is deliberately gentle; at speed it produces a broad, controllable arc.
     speed = Math.hypot(vx, vz);
-    if (speed > MAX_SPEED) { const f = MAX_SPEED / speed; vx *= f; vz *= f; }
+    const speedFactor = clamp(speed / 3.5, 0, 1);
+    const turnRate = steerInput * (0.18 + 0.78 * clamp(speed / 13, 0, 1)) * speedFactor;
+    const turn = turnRate * dt * (this.grounded ? 1 : 0.28);
+    if (Math.abs(turn) > 1e-7) {
+      const c = Math.cos(turn), s = Math.sin(turn);
+      const rx = vx * c - vz * s;
+      const rz = vx * s + vz * c;
+      vx = rx;
+      vz = rz;
+    }
 
-    let nextX = this.position.x + vx * dt;
-    let nextZ = this.position.z + vz * dt;
-    let nextGround = this.terrain.getHeight(nextX, nextZ);
+    if (pushing && speed < MAX_SPEED) {
+      const fx = Math.sin(this.heading), fz = -Math.cos(this.heading);
+      vx += fx * 1.9 * dt;
+      vz += fz * 1.9 * dt;
+    }
+
+    speed = Math.hypot(vx, vz);
+    if (speed > 1e-5) {
+      // Aerodynamic drag is quadratic; tucking reduces it. Snow friction remains
+      // small when gliding, while the brake applies a strong opposing force.
+      const aero = tuck ? 0.00048 : 0.00115;
+      const friction = this.grounded ? 0.24 : 0.035;
+      const brakeForce = braking ? 8.5 : 0;
+      const carveScrub = Math.abs(steerInput) * (this.grounded ? 0.22 : 0.04);
+      const decel = aero * speed * speed + friction + brakeForce + carveScrub;
+      const newSpeed = Math.max(0, speed - decel * dt);
+      const factor = newSpeed / speed;
+      vx *= factor;
+      vz *= factor;
+    }
+
+    speed = Math.hypot(vx, vz);
+    if (speed > MAX_SPEED) {
+      const factor = MAX_SPEED / speed;
+      vx *= factor;
+      vz *= factor;
+    }
+
+    const nextX = this.position.x + vx * dt;
+    const nextZ = this.position.z + vz * dt;
+    const nextGround = this.terrain.getHeight(nextX, nextZ);
     if (nextGround === undefined) {
-      // Don't ski into terrain that has not streamed in yet.
-      nextX = this.position.x; nextZ = this.position.z;
-      vx *= 0.35; vz *= 0.35;
-      nextGround = ground;
+      // Wait for streaming terrain rather than letting the skier fall into unloaded space.
+      this.velocity.multiplyScalar(0.25);
+      return;
     }
 
     this.position.x = nextX;
     this.position.z = nextZ;
-    this.velocity.x = vx;
-    this.velocity.z = vz;
+    this.velocity.set(vx, 0, vz);
 
     if (this.jumpQueued && this.grounded) {
-      this.verticalVelocity = 5.2;
+      this.verticalVelocity = 5.0;
       this.grounded = false;
     }
     this.jumpQueued = false;
@@ -236,6 +389,7 @@ export class SkiController {
         this.position.y = nextGround;
         this.verticalVelocity = 0;
         this.grounded = true;
+        this.landingPulse = 1;
       }
     } else {
       this.position.y = nextGround;
@@ -243,28 +397,101 @@ export class SkiController {
 
     speed = Math.hypot(vx, vz);
     this.speedKmh = speed * 3.6;
-    if (speed > 0.65) this.heading = Math.atan2(vx, -vz);
+    if (speed > 0.45) this.heading = Math.atan2(vx, -vz);
     this.steer = steerInput;
+    this.turnRate = turnRate;
+  }
+
+  update(dt) {
+    dt = Math.min(Math.max(dt, 0), 0.08);
+    if (!this.ready) return;
+    const steps = Math.max(1, Math.ceil(dt / SUBSTEP));
+    const step = steps ? dt / steps : 0;
+    for (let i = 0; i < steps; i++) this._step(step);
+    this.time += dt;
+    this.landingPulse = Math.max(0, this.landingPulse - dt * 2.8);
+    this._animate(dt);
+    this._alignToTerrain(dt);
     this.root.position.copy(this.position);
-    this.root.rotation.y = -this.heading;
-    this.skier.rotation.z = expApproach(this.skier.rotation.z, -steerInput * 0.12, 9, dt);
     this._updateCamera(dt);
+  }
+
+  _alignToTerrain(dt) {
+    if (this.grounded) {
+      const slope = this._sampleSlope(this.position.x, this.position.z, this.position.y);
+      this.normal.set(-slope.gx, 1, -slope.gz).normalize();
+    }
+    this._forward.set(Math.sin(this.heading), 0, -Math.cos(this.heading));
+    this._forward.addScaledVector(this.normal, -this._forward.dot(this.normal)).normalize();
+    if (this._forward.lengthSq() < 1e-6) this._forward.set(0, 0, -1);
+    this._right.crossVectors(this._forward, this.normal).normalize();
+    this._back.copy(this._forward).negate();
+    this._basis.makeBasis(this._right, this.normal, this._back);
+    this._targetQuaternion.setFromRotationMatrix(this._basis);
+    this.root.quaternion.slerp(this._targetQuaternion, 1 - Math.exp(-12 * Math.max(dt, 0.001)));
+  }
+
+  _animate(dt) {
+    const speed = clamp(this.speedKmh / 115, 0, 1);
+    const steer = this.steer;
+    const turnIntensity = clamp(Math.abs(this.turnRate) * (this.speedKmh / 3.6) / G, 0, 1.5);
+    const bank = -Math.sign(steer) * clamp(Math.atan(turnIntensity) * 0.58, 0, 0.50);
+    const airborne = !this.grounded;
+    const tuck = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const pushing = this.keys.has('KeyW');
+    const crouch = 0.12 + speed * 0.10 + (tuck ? 0.17 : 0) + (airborne ? 0.08 : 0);
+    const bounce = Math.sin(this.time * (5 + speed * 5)) * 0.012 * speed;
+
+    this.pelvis.rotation.z = damp(this.pelvis.rotation.z, bank * 0.42, 8, dt);
+    this.torso.rotation.z = damp(this.torso.rotation.z, bank, 7, dt);
+    this.torso.rotation.x = damp(this.torso.rotation.x, -crouch + (pushing ? -0.045 : 0), 7, dt);
+    this.torso.position.y = 0.08 + bounce - this.landingPulse * 0.045;
+    this.head.rotation.z = damp(this.head.rotation.z, -bank * 0.42, 8, dt);
+    this.head.rotation.x = damp(this.head.rotation.x, 0.03 + speed * 0.025, 7, dt);
+
+    const kneeFlex = 0.28 + speed * 0.20 + (tuck ? 0.22 : 0) + (airborne ? 0.18 : 0) + this.landingPulse * 0.18;
+    for (const leg of this.legs) {
+      leg.upper.rotation.x = damp(leg.upper.rotation.x, 0.10 + crouch * 0.55, 9, dt);
+      leg.lower.rotation.x = damp(leg.lower.rotation.x, -kneeFlex, 9, dt);
+    }
+
+    for (const arm of this.arms) {
+      const side = arm.side;
+      const counterSwing = Math.sin(this.time * (4 + speed * 3) + (side > 0 ? Math.PI : 0)) * 0.035 * speed;
+      arm.shoulder.rotation.x = damp(arm.shoulder.rotation.x, 0.25 + crouch * 0.25 + (airborne ? -0.28 : 0) + counterSwing, 8, dt);
+      arm.shoulder.rotation.z = damp(arm.shoulder.rotation.z, -side * 0.12 + bank * 0.20, 8, dt);
+      arm.elbow.rotation.x = damp(arm.elbow.rotation.x, -0.46 - (tuck ? 0.10 : 0) + (airborne ? -0.18 : 0), 8, dt);
+      arm.hand.rotation.x = damp(arm.hand.rotation.x, 0.12 + counterSwing, 8, dt);
+      arm.pole.rotation.x = damp(arm.pole.rotation.x, 0.05 + Math.abs(steer) * 0.08, 8, dt);
+    }
+
+    for (let i = 0; i < this.skiRigs.length; i++) {
+      const side = i === 0 ? -1 : 1;
+      const ski = this.skiRigs[i];
+      ski.rotation.z = damp(ski.rotation.z, bank * 0.30, 9, dt);
+      ski.rotation.y = damp(ski.rotation.y, steer * 0.045, 9, dt);
+      ski.rotation.x = damp(ski.rotation.x, airborne ? -0.045 : Math.sin(this.time * 7 + side) * 0.008 * speed, 8, dt);
+    }
+
+    this.skier.position.y = bounce + this.landingPulse * 0.035;
   }
 
   _updateCamera(dt) {
     const yaw = -this.heading + this.cameraYawOffset;
     const horizontal = this.cameraDistance * Math.cos(this.cameraPitch);
-    const target = new THREE.Vector3(this.position.x, this.position.y + 1.1, this.position.z);
-    const desired = new THREE.Vector3(
+    this._cameraTarget.set(this.position.x, this.position.y + 1.08, this.position.z);
+    this._cameraDesired.set(
       this.position.x + Math.sin(yaw) * horizontal,
-      this.position.y + 1.1 + Math.sin(this.cameraPitch) * this.cameraDistance,
+      this.position.y + 1.08 + Math.sin(this.cameraPitch) * this.cameraDistance,
       this.position.z + Math.cos(yaw) * horizontal
     );
-    this.camera.position.lerp(desired, 1 - Math.exp(-7 * dt));
-    this.camera.lookAt(target);
+    this.camera.position.lerp(this._cameraDesired, 1 - Math.exp(-7.5 * Math.max(dt, 0.001)));
+    this.camera.lookAt(this._cameraTarget);
   }
 
   stats() {
-    return this.ready ? `${Math.round(this.speedKmh)} km/h · ${this.grounded ? 'on snow' : 'airborne'}` : 'Waiting for spawn terrain';
+    if (!this.ready) return 'Waiting for spawn terrain';
+    const state = !this.grounded ? 'Airborne' : Math.abs(this.steer) > 0.05 && this.speedKmh > 5 ? 'Carving' : 'Gliding';
+    return `${Math.round(this.speedKmh)} km/h · ${state}`;
   }
 }
