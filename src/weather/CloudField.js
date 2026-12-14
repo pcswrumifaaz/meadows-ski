@@ -51,11 +51,7 @@ const fbm2 = (x, z, s) =>
   0.17 * noise2(x * 4.0, z * 4.0, s + 13) +
   0.09 * noise2(x * 8.0, z * 8.0, s + 19) +
   0.05 * noise2(x * 16.0, z * 16.0, s + 25);
-const nLayer = fbm2(
-  px + layerT * 0.0,
-  pz + layerT * 0.0,
-  3 + Math.floor(layerT * 12)
-);
+
 /** Tileable 3D value-noise fbm (uint8, size^3) for cloud detail in the shader. */
 export function makeNoise3D(n = 64) {
   const out = new Uint8Array(n * n * n);
@@ -198,22 +194,10 @@ export class FieldBuilder {
     }
 
     this.job = {
-      bx,
-      bz,
-      dx,
-      dz,
-      dy,
-      nx,
-      ny,
-      nz,
-      h,
-      hs,
-      vx,
-      vz,
-      layers,
-      state,
-      driftX,
-      driftZ,
+      bx, bz, dx, dz, dy,
+      nx, ny, nz, h, hs,
+      vx, vz, layers, state,
+      driftX, driftZ,
       col: 0,
       seed: state.seed || 0
     };
@@ -227,16 +211,8 @@ export class FieldBuilder {
     const t0 = performance.now();
 
     const {
-      nx,
-      ny,
-      nz,
-      dx,
-      dz,
-      hs,
-      vx,
-      vz,
-      layers,
-      state
+      nx, ny, nz, dx, dz,
+      hs, vx, vz, layers, state
     } = J;
 
     const d = this.back;
@@ -296,8 +272,12 @@ export class FieldBuilder {
 
         const layerT = clamp((L.z - base) / depth, 0, 1);
 
-        // Original vertical noise pattern, without altitude-based coordinate shifts.
-        const nLayer = fbm2(px, pz, 3);
+        // Independent horizontal noise at each altitude, without coordinate displacement.
+        const nLayer = fbm2(
+          px,
+          pz,
+          3 + Math.floor(layerT * 12)
+        );
 
         const cloudShape = 0.35 * n2 + 0.65 * nLayer;
 
