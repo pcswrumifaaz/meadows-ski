@@ -26,9 +26,6 @@ const TOP_ATTR = new THREE.BufferAttribute(TOP, 1);
 // Terrain uses the same live weather-light uniforms as the volumetric cloud shader.
 // Cloud optical depth toward the sun dims direct terrain light just as it dims cloud illumination.
 const TERRAIN_VERT = /* glsl */`
-in vec3 position;
-in vec3 normal;
-in vec3 color;
 out vec3 vColor;
 out vec3 vNormal;
 out vec3 vWorldPosition;
