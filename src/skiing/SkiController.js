@@ -18,10 +18,12 @@ function makeCapsule(radius, length, material, radial = 9) {
 }
 
 export class SkiController {
-  constructor(scene, camera, terrain, domElement) {
+  constructor(scene, camera, terrain, domElement, liftSystem = null) {
     this.camera = camera;
     this.terrain = terrain;
     this.domElement = domElement;
+    this.liftSystem = liftSystem;
+    this.liftRide = null;
 
     this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
@@ -52,9 +54,10 @@ export class SkiController {
     this._buildSkier();
 
     this._onKeyDown = e => {
-      if (['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyR'].includes(e.code)) e.preventDefault();
-      if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
+      if (['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyR','KeyE'].includes(e.code)) e.preventDefault();
+      if (e.code === 'Space' && !e.repeat && !this.liftRide) this.jumpQueued = true;
       if (e.code === 'KeyR' && !e.repeat) this.reset();
+      if (e.code === 'KeyE' && !e.repeat) this._interactWithLift();
       this.keys.add(e.code);
     };
     this._onKeyUp = e => this.keys.delete(e.code);
@@ -249,6 +252,75 @@ export class SkiController {
     }
   }
 
+
+  _interactWithLift() {
+    if (this.liftRide) {
+      const pose = this.liftSystem?.getRidePose(this.liftRide);
+      if (pose?.canExit) this._leaveLift(pose);
+      return;
+    }
+    if (!this.ready || !this.liftSystem) return;
+    const handle = this.liftSystem.findBoardableChair(this.position);
+    if (!handle) return;
+    const pose = this.liftSystem.getRidePose(handle);
+    if (!pose) return;
+    this.liftRide = handle;
+    this.velocity.set(0, 0, 0);
+    this.verticalVelocity = 0;
+    this.jumpQueued = false;
+    this.grounded = false;
+    this.speedKmh = pose.speed * 3.6;
+    this.heading = pose.heading;
+    this.normal.set(0, 1, 0);
+    this.position.set(pose.x, pose.y, pose.z);
+    this._animateLift(1 / 60);
+    this._alignToTerrain(1 / 60);
+    this.root.position.copy(this.position);
+  }
+
+  _leaveLift(pose) {
+    const ground = this.terrain.getHeight(pose.x, pose.z);
+    if (ground === undefined) return;
+    this.liftRide = null;
+    this.position.set(pose.x, ground + 0.04, pose.z);
+    this.heading = pose.heading + Math.PI;
+    this.velocity.set(Math.sin(this.heading) * 0.8, 0, -Math.cos(this.heading) * 0.8);
+    this.verticalVelocity = 0;
+    this.grounded = true;
+    this.speedKmh = Math.hypot(this.velocity.x, this.velocity.z) * 3.6;
+    this.steer = 0;
+    this.turnRate = 0;
+    this.normal.set(0, 1, 0);
+    this.root.position.copy(this.position);
+  }
+
+  _animateLift(dt) {
+    const seated = !this.liftRide?.item?.ride?.cabin;
+    this.pelvis.rotation.z = damp(this.pelvis.rotation.z, 0, 8, dt);
+    this.torso.rotation.z = damp(this.torso.rotation.z, 0, 8, dt);
+    this.torso.rotation.x = damp(this.torso.rotation.x, seated ? -0.025 : 0.02, 7, dt);
+    this.torso.position.y = 0.08;
+    this.head.rotation.z = damp(this.head.rotation.z, 0, 8, dt);
+    this.head.rotation.x = damp(this.head.rotation.x, 0.015, 7, dt);
+    for (const leg of this.legs) {
+      leg.upper.rotation.x = damp(leg.upper.rotation.x, seated ? 0.88 : 0.08, 8, dt);
+      leg.lower.rotation.x = damp(leg.lower.rotation.x, seated ? -0.82 : -0.08, 8, dt);
+    }
+    for (const arm of this.arms) {
+      arm.shoulder.rotation.x = damp(arm.shoulder.rotation.x, seated ? 0.38 : 0.12, 8, dt);
+      arm.shoulder.rotation.z = damp(arm.shoulder.rotation.z, -arm.side * 0.06, 8, dt);
+      arm.elbow.rotation.x = damp(arm.elbow.rotation.x, seated ? -0.48 : -0.12, 8, dt);
+      arm.hand.rotation.x = damp(arm.hand.rotation.x, 0.08, 8, dt);
+      arm.pole.rotation.x = damp(arm.pole.rotation.x, 0.10, 8, dt);
+    }
+    for (const ski of this.skiRigs) {
+      ski.rotation.x = damp(ski.rotation.x, seated ? -Math.PI / 2 : 0, 8, dt);
+      ski.rotation.y = damp(ski.rotation.y, 0, 8, dt);
+      ski.rotation.z = damp(ski.rotation.z, 0, 8, dt);
+    }
+    this.skier.position.y = 0;
+  }
+
   placeAtSpawn(x = 0, z = 0) {
     if (this.ready) return false;
     const y = this.terrain.getHeight(x, z);
@@ -267,6 +339,7 @@ export class SkiController {
 
   reset() {
     if (!this.ready) return;
+    this.liftRide = null;
     const y = this.terrain.getHeight(this.spawn.x, this.spawn.z);
     if (y === undefined) return;
     this.position.copy(this.spawn);
@@ -407,6 +480,24 @@ export class SkiController {
   update(dt) {
     dt = Math.min(Math.max(dt, 0), 0.08);
     if (!this.ready) return;
+    if (this.liftRide) {
+      const pose = this.liftSystem?.getRidePose(this.liftRide);
+      if (!pose) {
+        this.liftRide = null;
+        this.grounded = true;
+        return;
+      }
+      this.position.set(pose.x, pose.y, pose.z);
+      this.heading = pose.heading;
+      this.speedKmh = pose.speed * 3.6;
+      this.normal.set(0, 1, 0);
+      this.time += dt;
+      this._animateLift(dt);
+      this._alignToTerrain(dt);
+      this.root.position.copy(this.position);
+      this._updateCamera(dt);
+      return;
+    }
     const steps = Math.max(1, Math.ceil(dt / SUBSTEP));
     const step = steps ? dt / steps : 0;
     for (let i = 0; i < steps; i++) this._step(step);
@@ -493,7 +584,11 @@ export class SkiController {
 
   stats() {
     if (!this.ready) return 'Waiting for spawn terrain';
+    if (this.liftRide) {
+      const pose = this.liftSystem?.getRidePose(this.liftRide);
+      return `Lift · ${Math.round(this.speedKmh)} km/h · ${pose?.canExit ? 'E to unload' : 'Riding uphill'}`;
+    }
     const state = !this.grounded ? 'Airborne' : Math.abs(this.steer) > 0.05 && this.speedKmh > 5 ? 'Carving' : 'Gliding';
-    return `${Math.round(this.speedKmh)} km/h · ${state}`;
+    return `${Math.round(this.speedKmh)} km/h · ${state} · E near lift`;
   }
 }
