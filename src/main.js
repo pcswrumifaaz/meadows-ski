@@ -32,9 +32,9 @@ sun.position.set(600, 900, 400);
 scene.add(sun);
 
 const terrain = new Terrain(scene);
-const skier = new SkiController(scene, camera, terrain, renderer.domElement);
-const trees = new TreeField(scene, terrain, camera);
 const lifts = new LiftSystem(scene, terrain);
+const skier = new SkiController(scene, camera, terrain, renderer.domElement, lifts);
+const trees = new TreeField(scene, terrain, camera);
 const runs = new RunOverlay(scene, terrain);
 const seedParam = new URLSearchParams(location.search).get('seed');   // add ?seed=7 to the address to replay the same weather
 const weather = new Weather({ scene, renderer, camera, terrain, sun, hemi, seed: seedParam ? +seedParam : undefined, panel: false });   // compact HUD owns the visible weather panel
