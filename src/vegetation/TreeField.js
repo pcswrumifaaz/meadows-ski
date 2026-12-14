@@ -33,6 +33,7 @@ export class TreeField {
     // Trees are matte; front-face lighting is enough for the closed conifer geometry.
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
+    this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
   }
 
   _indexStore() {
@@ -127,7 +128,11 @@ export class TreeField {
     if (!st.info.ok) { st.ready(); return; }
     if (!this.indexed) this._indexStore();
 
+    this.camera.updateMatrixWorld();
+    this._viewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._viewProjection);
     const cam = this.camera.position, pending = [], refinements = [];
+    this.culledBatches = 0;
     for (const batch of this.clusters.values()) {
       const d = this._distance(batch, cam);
       if (!batch.mesh && !batch.empty) {
@@ -136,6 +141,11 @@ export class TreeField {
         continue;
       }
       if (!batch.mesh) continue;
+      // Explicit conservative camera-frustum test; the renderer also performs its normal GPU depth test
+      // so trees hidden behind opaque terrain never contribute visible fragments.
+      const inView = this._frustum.intersectsSphere(batch.mesh.boundingSphere);
+      batch.mesh.visible = inView;
+      if (!inView) { this.culledBatches++; continue; }
       const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
       const level = this.terrain.levelAt(cx, cz);
       if (level !== undefined && level < batch.level) refinements.push({ batch, d });
@@ -163,6 +173,6 @@ export class TreeField {
       trees += batch.n; visibleBatches++;
       if (batch.lod === 0) lod0++; else if (batch.lod === 1) lod1++; else if (batch.lod === 2) lod2++; else lod3++;
     }
-    return `trees ${trees}/${Math.round(this.store.info.trees)} in ${visibleBatches}/${this.clusters.size} batches, LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
+    return `trees ${trees}/${Math.round(this.store.info.trees)} in ${visibleBatches}/${this.clusters.size} batches (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
   }
 }
