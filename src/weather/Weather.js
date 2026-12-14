@@ -68,8 +68,21 @@ export class Weather {
     const hor = new THREE.Vector3(lerp(0.03, 0.55, day) + 0.35 * warm * day, lerp(0.04, 0.68, day) + 0.08 * warm * day, lerp(0.07, 0.84, day) - 0.15 * warm * day).lerp(gray, cover * 0.85);
     u.uSkyZenith.value.copy(zen); u.uSkyHorizon.value.copy(hor); u.uAmbient.value.copy(hor).multiplyScalar(0.55 + 0.1 * day); u.uSunDir.value.set(...sun.dir);
     u.uSunColor.value.set(lerp(1, 1.0, 1 - warm), lerp(0.55, 0.93, 1 - warm), lerp(0.3, 0.82, 1 - warm)).multiplyScalar(1.3 * smooth(-1, 8, sun.elev) * (1 - 0.55 * cover));
-    if (this.sun) { this.sun.position.set(...sun.dir.map(v => v * 1000)); this.sun.intensity = 1.8 * smooth(-1, 8, sun.elev) * (1 - 0.6 * cover); }
-    if (this.hemi) this.hemi.intensity = 0.28 + 0.85 * day * (1 - 0.15 * cover);
+    // Use the same weather radiance as the cloud shader, mapped onto Three.js scene lights.
+    // Keep directional and sky illumination on the standard material; no cloud-shadow sampling.
+    const sunRgb = u.uSunColor.value, sunPeak = Math.max(sunRgb.x, sunRgb.y, sunRgb.z, 1e-5);
+    if (this.sun) {
+      this.sun.position.set(...sun.dir.map(v => v * 1000));
+      this.sun.color.setRGB(sunRgb.x / sunPeak, sunRgb.y / sunPeak, sunRgb.z / sunPeak, THREE.LinearSRGBColorSpace);
+      this.sun.intensity = sunPeak * 1.4;
+    }
+    const skyPeak = Math.max(zen.x, zen.y, zen.z, 1e-5), groundPeak = Math.max(hor.x, hor.y, hor.z, 1e-5);
+    const ambientPeak = Math.max(u.uAmbient.value.x, u.uAmbient.value.y, u.uAmbient.value.z);
+    if (this.hemi) {
+      this.hemi.color.setRGB(zen.x / skyPeak, zen.y / skyPeak, zen.z / skyPeak, THREE.LinearSRGBColorSpace);
+      this.hemi.groundColor.setRGB(hor.x / groundPeak, hor.y / groundPeak, hor.z / groundPeak, THREE.LinearSRGBColorSpace);
+      this.hemi.intensity = Math.max(0.28, ambientPeak * 2.2);
+    }
     if (this.scene.fog) { this.scene.fog.color.setRGB(hor.x, hor.y, hor.z); this.scene.fog.near = 3000; this.scene.fog.far = lerp(26000, 6000, clamp((this.local.RH - 0.75) / 0.25, 0, 1) * 0.7 + clamp(this.local.S / 3, 0, 1) * 0.3); }
     if (this.scene.background && this.scene.background.isColor) this.scene.background.setRGB(hor.x, hor.y, hor.z);
     this.sunInfo = sun;
