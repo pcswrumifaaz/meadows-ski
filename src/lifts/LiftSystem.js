@@ -443,7 +443,7 @@ export class LiftSystem {
         for (let i = 0; i < n; i++) {
           const p = segPoint(cum, loop, (phase + i * total / n) % total);
           this.dummy.position.set(p.x, p.y, p.z);
-          this.dummy.rotation.set(0, Math.atan2(p.dx, p.dz), 0);
+          this.dummy.rotation.set(0, Math.atan2(-p.dx, -p.dz), 0);
           this.dummy.scale.set(1, 1, 1); this.dummy.updateMatrix();
           for (const mesh of meshes) {
             if (mesh.geometry === TEMPLATES.bubble) {
