@@ -23,14 +23,90 @@ for (let r = 0, k = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
 }
 const TOP_ATTR = new THREE.BufferAttribute(TOP, 1);
 
+// Terrain uses the same live weather-light uniforms as the volumetric cloud shader.
+// Cloud optical depth toward the sun dims direct terrain light just as it dims cloud illumination.
+const TERRAIN_VERT = /* glsl */`
+varying vec3 vColor;
+varying vec3 vNormal;
+varying vec3 vWorldPosition;
+void main() {
+  vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+  vWorldPosition = worldPosition.xyz;
+  vNormal = normalize(mat3(modelMatrix) * normal);
+  vColor = color;
+  gl_Position = projectionMatrix * viewMatrix * worldPosition;
+}`;
+
+const TERRAIN_FRAG = /* glsl */`
+precision highp float;
+precision highp sampler3D;
+varying vec3 vColor;
+varying vec3 vNormal;
+varying vec3 vWorldPosition;
+uniform vec3 uTint;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAmbient;
+uniform sampler3D uField;
+uniform vec3 uBoxMin;
+uniform vec3 uBoxSize;
+uniform vec3 uShift;
+
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 sunDir = normalize(uSunDir);
+  vec3 samplePos = vWorldPosition + sunDir * 220.0;
+  vec3 fieldUv = (samplePos - uShift - uBoxMin) / uBoxSize;
+  float cloudOpticalDepth = 0.0;
+  if (all(greaterThanEqual(fieldUv, vec3(0.0))) && all(lessThanEqual(fieldUv, vec3(1.0)))) {
+    float cloudWater = texture(uField, fieldUv).r * 2.55;
+    cloudOpticalDepth = 0.1875 * cloudWater * 220.0 * 2.0;
+  }
+  float cloudTransmittance = exp(-min(cloudOpticalDepth * 0.5, 20.0));
+  float diffuse = max(dot(n, sunDir), 0.0);
+  vec3 lighting = uAmbient + uSunColor * cloudTransmittance * diffuse * 2.0;
+  vec3 outgoingLight = vColor * uTint * lighting;
+  gl_FragColor = vec4(outgoingLight, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+const makeTerrainMaterial = (tint = 0xffffff) => new THREE.ShaderMaterial({
+  vertexShader: TERRAIN_VERT,
+  fragmentShader: TERRAIN_FRAG,
+  uniforms: {
+    uTint: { value: new THREE.Color(tint) },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunColor: { value: new THREE.Vector3(0.8, 0.8, 0.8) },
+    uAmbient: { value: new THREE.Vector3(0.35, 0.4, 0.48) },
+    uField: { value: null },
+    uBoxMin: { value: new THREE.Vector3() },
+    uBoxSize: { value: new THREE.Vector3(24000, 4800, 24000) },
+    uShift: { value: new THREE.Vector3() }
+  }
+});
+
 export class Terrain {
   constructor(scene) {
     this.group = new THREE.Group(); scene.add(this.group);
-    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }); // front faces only: skirts must face outward
-    const tint = c => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, color: c });
-    this.tints = { baked: tint(0xff5a5a), aws: tint(0x5a8cff) };
+    this.mat = makeTerrainMaterial(); // front faces only: skirts must face outward
+    this.tints = { baked: makeTerrainMaterial(0xff5a5a), aws: makeTerrainMaterial(0x5a8cff) };
     this.tiles = new Map(); this.loading = new Set(); this.failed = new Map();
     this.keep = new Set(); this.okMs = []; this.errors = 0; this.lastError = ''; this.onTileLoaded = null;
+  }
+
+  /** Share the weather pipeline's exact sun/sky uniforms and cloud field with terrain shading. */
+  setWeatherLighting(weatherUniforms, fieldTex) {
+    const materials = [this.mat, ...Object.values(this.tints)];
+    for (const material of materials) {
+      material.uniforms.uSunDir = weatherUniforms.uSunDir;
+      material.uniforms.uSunColor = weatherUniforms.uSunColor;
+      material.uniforms.uAmbient = weatherUniforms.uAmbient;
+      material.uniforms.uBoxMin = weatherUniforms.uBoxMin;
+      material.uniforms.uBoxSize = weatherUniforms.uBoxSize;
+      material.uniforms.uShift = weatherUniforms.uShift;
+      material.uniforms.uField.value = fieldTex;
+    }
   }
 
   _wanted(cx, cz, mult) {
