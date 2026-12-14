@@ -110,7 +110,7 @@ export class TreeField {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor = new THREE.InstancedBufferAttribute(count === total ? colors : colors.slice(0, count * 3), 3);
     mesh.frustumCulled = true;
-    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, sumY / count + 20, cz), BATCH_M * 0.7072 + 65);
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, sumY / count + 20, cz), BATCH_M * 0.7072 + 260);
 
     if (batch.mesh) {
       this.group.remove(batch.mesh);
