@@ -64,8 +64,29 @@ const Scol = cloudy && mColumn > 0.5 && S > 0
   : 0;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
-        if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(1.1, 0.4 * 0.0010 * (L.z - base)) * smooth(top, top - 0.25 * depth, L.z) * m;
-        if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
+const layerT = clamp((L.z - base) / depth, 0, 1);
+
+// Different horizontal formations at different altitudes
+const nLayer = fbm2(
+  px + layerT * 1.4,
+  pz - layerT * 1.1,
+  3
+);
+
+// Blend the original formation with vertically varying noise
+const cloudShape = 0.35 * n2 + 0.65 * nLayer;
+
+const m = smooth(
+  1 - cover - 0.12,
+  1 - cover + 0.12,
+  cloudShape
+);
+
+if (cloudy && m > 0 && L.z > base && L.z < top) {
+  lwc = Math.min(1.1, 0.4 * 0.0022 * (L.z - base))
+    * smooth(top, top - 0.25 * depth, L.z)
+    * m;
+}        if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
       }
       J.col++; if ((J.col & 15) === 0 && performance.now() - t0 > maxMs) return false;
