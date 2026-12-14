@@ -24,8 +24,11 @@ export class Weather {
     Object.assign(this.noiseTex, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, unpackAlignment: 1, needsUpdate: true });
     this.pass = new VolumetricPass(renderer, scene, camera, this.fieldTex, this.noiseTex); this.precip = new Precipitation(scene);
     this._refreshLocal(); this._beginBuild(); while (!this.builder.step(1e9)) { /* first field is built at once */ } this._publish();
-    if (typeof document !== 'undefined' && panel) {
-      this.panel = document.createElement('div'); Object.assign(this.panel.style, { position: 'fixed', top: '10px', right: '12px', color: '#fff', font: '12px/1.45 ui-monospace, Menlo, monospace', textShadow: '0 1px 3px #000a', whiteSpace: 'pre', pointerEvents: 'none', textAlign: 'right' }); document.body.appendChild(this.panel);
+    if (typeof document !== 'undefined') {
+      if (panel) {
+        this.panel = document.createElement('div'); Object.assign(this.panel.style, { position: 'fixed', top: '10px', right: '12px', color: '#fff', font: '12px/1.45 ui-monospace, Menlo, monospace', textShadow: '0 1px 3px #000a', whiteSpace: 'pre', pointerEvents: 'none', textAlign: 'right' }); document.body.appendChild(this.panel);
+      }
+      // Keep the weather hotkeys active even when the compact custom HUD replaces the old text panel.
       addEventListener('keydown', e => { if (e.key === 'v') this.volumetric = !this.volumetric; if (e.key === 'q') { const Q = [0.75, 0.9, 1]; this.pass.scale = Q[(Q.indexOf(this.pass.scale) + 1) % 3]; this.pass.resize(); } if (e.key === 't') this.timeScale = SPEEDS[(SPEEDS.indexOf(this.timeScale) + 1) % SPEEDS.length]; if (e.key === 'n') { this.simT += 6 * 3600; this.lastState = -1; } });
     }
     this._lights(); this._text();
