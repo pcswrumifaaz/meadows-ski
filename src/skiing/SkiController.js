@@ -130,6 +130,8 @@ export class SkiController {
     this.verticalVelocity = 0;
     this.grounded = true;
     this.ready = true;
+    this.root.position.copy(this.position);
+    this.root.rotation.y = -this.heading;
     this.root.visible = true;
     this._updateCamera(1);
     return true;
@@ -176,7 +178,6 @@ export class SkiController {
     const steerInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     const braking = this.keys.has('KeyS');
     const tuck = this.keys.has('KeyW') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const forwardX = Math.sin(this.heading), forwardZ = -Math.cos(this.heading);
     let vx = this.velocity.x, vz = this.velocity.z;
     let speed = Math.hypot(vx, vz);
 
@@ -190,12 +191,13 @@ export class SkiController {
     const turn = steerInput * turnRate * dt * (this.grounded ? 1 : 0.35);
     if (Math.abs(turn) > 0) {
       const c = Math.cos(turn), s = Math.sin(turn);
-      const rx = vx * c + vz * s, rz = -vx * s + vz * c;
+      const rx = vx * c - vz * s, rz = vx * s + vz * c;
       vx = rx; vz = rz;
       this.heading += turn;
     }
 
     if (this.keys.has('KeyW') && speed < MAX_SPEED) {
+      const forwardX = Math.sin(this.heading), forwardZ = -Math.cos(this.heading);
       vx += forwardX * 2.7 * dt;
       vz += forwardZ * 2.7 * dt;
     }
@@ -244,13 +246,13 @@ export class SkiController {
     if (speed > 0.65) this.heading = Math.atan2(vx, -vz);
     this.steer = steerInput;
     this.root.position.copy(this.position);
-    this.root.rotation.y = this.heading;
+    this.root.rotation.y = -this.heading;
     this.skier.rotation.z = expApproach(this.skier.rotation.z, -steerInput * 0.12, 9, dt);
     this._updateCamera(dt);
   }
 
   _updateCamera(dt) {
-    const yaw = this.heading + this.cameraYawOffset;
+    const yaw = -this.heading + this.cameraYawOffset;
     const horizontal = this.cameraDistance * Math.cos(this.cameraPitch);
     const target = new THREE.Vector3(this.position.x, this.position.y + 1.1, this.position.z);
     const desired = new THREE.Vector3(
