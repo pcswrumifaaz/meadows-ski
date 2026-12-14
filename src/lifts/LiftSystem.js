@@ -386,7 +386,7 @@ export class LiftSystem {
       for (let s = 0; s < 10; s++) {
         const a = s * Math.PI * 2 / 10;
         const y = wheelY + Math.sin(a) * 1.48, z = wheelZ + Math.cos(a) * 1.48;
-        b('steel', [0.09, 1.48, 0.09], [0, (wheelY + y) * 0.5, (wheelZ + z) * 0.5], [a, 0, 0]);
+        addRodPart(buckets.steel, [0, wheelY, wheelZ], [0, y, z], 0.065);
       }
       b('dark', [1.0, 0.9, 1.35], [2.5, wheelY - 0.95, wheelZ]);
       b('accent', [1.15, 0.12, 1.5], [2.5, wheelY - 0.42, wheelZ]);
