@@ -1,28 +1,23 @@
 
-// Streaming 3-level terrain. API for other modules: getHeight(x,z), getNormal(x,z), update(cx,cz), stats().
-// Coarse tiles have quads removed wherever a finer tile covers them (no overlap), and every tile has a skirt to hide cracks.
-
 import * as THREE from 'three';
 import { fetchTile, counts, storeInfo } from './TileSource.js';
 import { N, spikeStats } from './tileGeom.js';
 import { CONFIG } from '../core/config.js';
 
 export const LEVELS = [
-  { size: 1024, radius: 1500 },  // 4 m cells
-  { size: 2048, radius: 3500 },  // 8 m cells
-  { size: 4096, radius: 7000 },  // 16 m cells
-  { size: 8192, radius: 14000 }, // 32 m cells
+  { size: 1024, radius: 1500 },
+  { size: 2048, radius: 3500 },
+  { size: 4096, radius: 7000 },
+  { size: 8192, radius: 14000 },
 ];
 
-// Realistic winter terrain colors.
-// Snow begins at 3500 ft (1067 m).
 const DEBUG_TINT = false;
 
 const COLORS = {
   forest: [0.16, 0.25, 0.13],
   alpine: [0.34, 0.32, 0.25],
-  rock:   [0.32, 0.29, 0.26],
-  snow:   [0.88, 0.91, 0.95]
+  rock: [0.32, 0.29, 0.26],
+  snow: [0.88, 0.91, 0.95]
 };
 
 const MAX_ACTIVE = 8;
@@ -62,12 +57,14 @@ export class Terrain {
 
     this.mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.95
+      roughness: 0.95,
+      metalness: 0
     });
 
     const tint = c => new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.95,
+      metalness: 0,
       color: c
     });
 
@@ -145,7 +142,6 @@ export class Terrain {
 
     this._flush();
 
-    // Coarse levels first so the whole mountain appears with no holes.
     const want = this._wanted(cx, cz, 1).sort(
       (a, b) => b.l - a.l || a.d - b.d
     );
@@ -158,7 +154,6 @@ export class Terrain {
 
       const f = this.failed.get(t.key);
 
-      // Exponential backoff: 3 s, 6 s, 12 s ... max 30 s.
       if (
         f &&
         now - f.t < Math.min(30000, 3000 * 2 ** (f.n - 1))
@@ -253,33 +248,22 @@ export class Terrain {
     const nrm = g.attributes.normal.array;
     const col = new Float32Array((M + 4 * N) * 3);
 
-    // Generate realistic winter terrain colors.
     for (let v = 0; v < M; v++) {
-      // Convert world height back to absolute elevation in feet.
       const elevationFt = (h[v] + ELEV0) * 3.28084;
-
-      // How steep is this part of the terrain?
       const slope = 1 - nrm[v * 3 + 1];
 
-      // Elevation transitions.
       const forestToAlpine = smooth(2800, 3500, elevationFt);
       const snowCoverage = smooth(3500, 4300, elevationFt);
-
-      // Steeper areas expose more volcanic rock.
       const rockySlope = smooth(0.25, 0.65, slope);
 
-      // Blend forest into alpine terrain.
       let base = COLORS.forest.map((c, a) =>
         c + (COLORS.alpine[a] - c) * forestToAlpine
       );
 
-      // Add exposed rock on steeper slopes.
       base = base.map((c, a) =>
         c + (COLORS.rock[a] - c) * rockySlope
       );
 
-      // Snow increases above 3500 ft.
-      // Steep slopes retain more exposed rock.
       const snow = snowCoverage * (1 - rockySlope * 0.65);
 
       for (let a = 0; a < 3; a++) {
@@ -288,7 +272,6 @@ export class Terrain {
       }
     }
 
-    // Skirts hide cracks between terrain tiles.
     const depth = Math.max(10, 4 * cell);
 
     EDGES.forEach((edge, e) => {
@@ -326,10 +309,13 @@ export class Terrain {
 
     mesh.position.set(t.i * t.size, 0, t.j * t.size);
 
+    // REAL THREE.JS SHADOWS
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
     return mesh;
   }
 
-  /** Quads of tile t already covered by a finer loaded tile (1 = skip). */
   _mask(t) {
     let m = null;
 
@@ -419,7 +405,6 @@ export class Terrain {
   }
 
   _touch(u) {
-    // Mark coarser tiles that overlap u for re-indexing.
     for (const t of this.tiles.values()) {
       if (t.l <= u.l) continue;
 
@@ -450,7 +435,6 @@ export class Terrain {
     t.mesh.geometry.dispose();
   }
 
-  /** Terrain height (world Y) at x,z from the finest loaded tile. */
   getHeight(x, z) {
     for (let l = 0; l < LEVELS.length; l++) {
       const s = LEVELS[l].size;
@@ -481,7 +465,6 @@ export class Terrain {
     return undefined;
   }
 
-  /** Index of the finest LOD level loaded at x,z (0 = finest). */
   levelAt(x, z) {
     for (let l = 0; l < LEVELS.length; l++) {
       const s = LEVELS[l].size;
