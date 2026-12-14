@@ -19,6 +19,16 @@ export function elevationTint(elevM) {
 }
 const hash = (x, z, s) => { const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
 
+// Clear a 16 m-wide corridor centered on every non-double-black piste.
+// OSM's "expert" difficulty is treated as double-black and is deliberately preserved.
+const CLEARING_WIDTH = 16, CLEARING_RADIUS = CLEARING_WIDTH * 0.5;
+const cellKey = (x, z) => `${Math.floor(x / CH)}_${Math.floor(z / CH)}`;
+function isDoubleBlackRun(run) {
+  const difficulty = String(run?.difficulty ?? '').toLowerCase().replace(/[ -]+/g, '_');
+  const labels = `${run?.name ?? ''} ${run?.ref ?? ''} ${run?.difficulty ?? ''}`.toLowerCase();
+  return difficulty === 'expert' || difficulty.includes('double_black') || /double[\\s_-]*black/.test(labels);
+}
+
 /** Tree size from detected crown radius and ground elevation. */
 export function treeSize(r, elevM) {
   const ef = clamp(1 - (elevM - 1850) / 700, 0.45, 1);
@@ -34,6 +44,60 @@ export class TreeField {
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
     this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
+    this.clearingBuckets = new Map(); this.clearingRunCount = 0; this.clearingSegmentCount = 0;
+  }
+
+  /** Build a spatial index of tree-clearing piste segments and rebuild batches with the new mask. */
+  setClearingRuns(runs = []) {
+    const buckets = new Map();
+    let runCount = 0, segmentCount = 0;
+    for (const run of runs) {
+      if (isDoubleBlackRun(run) || !Array.isArray(run.line) || run.line.length < 2) continue;
+      runCount++;
+      for (let i = 0; i < run.line.length - 1; i++) {
+        const a = run.line[i], b = run.line[i + 1];
+        if (!a || !b || !Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) continue;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) continue;
+        const segment = { ax: a[0], az: a[1], bx: b[0], bz: b[1] };
+        const minX = Math.floor((Math.min(a[0], b[0]) - CLEARING_RADIUS) / CH);
+        const maxX = Math.floor((Math.max(a[0], b[0]) + CLEARING_RADIUS) / CH);
+        const minZ = Math.floor((Math.min(a[1], b[1]) - CLEARING_RADIUS) / CH);
+        const maxZ = Math.floor((Math.max(a[1], b[1]) + CLEARING_RADIUS) / CH);
+        for (let ci = minX; ci <= maxX; ci++) for (let cj = minZ; cj <= maxZ; cj++) {
+          const key = `${ci}_${cj}`;
+          let list = buckets.get(key);
+          if (!list) buckets.set(key, list = []);
+          list.push(segment);
+        }
+        segmentCount++;
+      }
+    }
+    this.clearingBuckets = buckets;
+    this.clearingRunCount = runCount;
+    this.clearingSegmentCount = segmentCount;
+
+    // Piste data can arrive after the first forest batches were built. Invalidate them
+    // so the next normal, budgeted update rebuilds them with the corridor mask.
+    for (const batch of this.clusters.values()) {
+      if (batch.mesh) this.group.remove(batch.mesh);
+      batch.mesh = null; batch.lod = -1; batch.n = 0; batch.empty = false; batch.clearedTrees = 0;
+    }
+    this.builtTrees = 0;
+  }
+
+  _insideClearing(x, z) {
+    const segments = this.clearingBuckets.get(cellKey(x, z));
+    if (!segments) return false;
+    const radius2 = CLEARING_RADIUS * CLEARING_RADIUS;
+    for (const seg of segments) {
+      const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
+      const len2 = dx * dx + dz * dz;
+      const t = Math.max(0, Math.min(1, ((x - seg.ax) * dx + (z - seg.az) * dz) / len2));
+      const px = seg.ax + dx * t, pz = seg.az + dz * t;
+      const ex = x - px, ez = z - pz;
+      if (ex * ex + ez * ez <= radius2) return true;
+    }
+    return false;
   }
 
   _indexStore() {
@@ -85,11 +149,12 @@ export class TreeField {
     const matrices = new Float32Array(total * 16), colors = new Float32Array(total * 3);
     const matrix = new THREE.Matrix4(), rotation = new THREE.Quaternion();
     const scale = new THREE.Vector3(), position = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    let count = 0, sumY = 0;
+    let count = 0, sumY = 0, clearedTrees = 0;
     for (const src of sources) {
       const { ci, cj, data } = src;
       for (let i = 0; i < data.length; i += 3) {
         const x = ci * CH + data[i] / 10, z = cj * CH + data[i + 1] / 10, radius = data[i + 2] / 10;
+        if (this._insideClearing(x, z)) { clearedTrees++; continue; }
         const y = this.terrain.getHeight(x, z);
         if (y === undefined) continue;
         const size = treeSize(radius, y + ELEV0), variation = 0.85 + 0.25 * hash(x, z, 2), tint = elevationTint(y + ELEV0);
@@ -103,7 +168,8 @@ export class TreeField {
         sumY += y; count++;
       }
     }
-    if (!count) { batch.empty = true; return true; }
+    batch.clearedTrees = clearedTrees;
+    if (!count) { batch.empty = true; batch.n = 0; return true; }
 
     const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
     const mesh = new THREE.InstancedMesh(this.geoms[3], this.mat, count);
@@ -168,11 +234,13 @@ export class TreeField {
   }
 
   stats() {
-    let trees = 0, visibleBatches = 0, lod0 = 0, lod1 = 0, lod2 = 0, lod3 = 0;
-    for (const batch of this.clusters.values()) if (batch.mesh) {
+    let trees = 0, cleared = 0, visibleBatches = 0, lod0 = 0, lod1 = 0, lod2 = 0, lod3 = 0;
+    for (const batch of this.clusters.values()) {
+      cleared += batch.clearedTrees || 0;
+      if (!batch.mesh) continue;
       trees += batch.n; visibleBatches++;
       if (batch.lod === 0) lod0++; else if (batch.lod === 1) lod1++; else if (batch.lod === 2) lod2++; else lod3++;
     }
-    return `trees ${trees}/${Math.round(this.store.info.trees)} in ${visibleBatches}/${this.clusters.size} batches (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
+    return `trees ${trees}/${Math.round(this.store.info.trees)} (cleared ${cleared}; ${this.clearingRunCount} piste runs, ${CLEARING_WIDTH} m corridors), batches ${visibleBatches}/${this.clusters.size} (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
   }
 }
