@@ -51,7 +51,11 @@ const fbm2 = (x, z, s) =>
   0.17 * noise2(x * 4.0, z * 4.0, s + 13) +
   0.09 * noise2(x * 8.0, z * 8.0, s + 19) +
   0.05 * noise2(x * 16.0, z * 16.0, s + 25);
-
+const nLayer = fbm2(
+  px + layerT * 0.0,
+  pz + layerT * 0.0,
+  3 + Math.floor(layerT * 12)
+);
 /** Tileable 3D value-noise fbm (uint8, size^3) for cloud detail in the shader. */
 export function makeNoise3D(n = 64) {
   const out = new Uint8Array(n * n * n);
