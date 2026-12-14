@@ -11,7 +11,7 @@ export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell =
   { size: 4096, radius: 7000  },  // 16 m cells
   { size: 8192, radius: 14000 },  // 32 m cells
 ];
-const DEBUG_TINT = true; // baked 4 m tiles red, 10 m tiles blue. Set false to turn off.
+const DEBUG_TINT = false; // baked 4 m tiles red, 10 m tiles blue. Set false to turn off.
 const MAX_ACTIVE = 8, ELEV0 = CONFIG.origin.elevM, Q = N - 1, M = N * N;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q]; // main-grid vertex index along N, S, W, E edges
 const SNOW = [1, 1, 1], ROCK = [0.2, 0.2, 0.19];
