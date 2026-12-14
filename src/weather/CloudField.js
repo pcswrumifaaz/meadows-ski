@@ -77,13 +77,13 @@ const nLayer = fbm2(
 const cloudShape = 0.35 * n2 + 0.65 * nLayer;
 
 const m = smooth(
-  1 - cover - 0.12,
   1 - cover + 0.12,
+  1 - cover + 0.40,
   cloudShape
 );
 
 if (cloudy && m > 0 && L.z > base && L.z < top) {
-  lwc = Math.min(1.1, 0.4 * 0.0022 * (L.z - base))
+  lwc = Math.min(1.1, 0.4 * 0.0005 * (L.z - base))
     * smooth(top, top - 0.25 * depth, L.z)
     * m;
 }        if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
