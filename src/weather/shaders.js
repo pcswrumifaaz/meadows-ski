@@ -70,7 +70,7 @@ void main() {
   if (t1 > t0) {
     float dt0 = clamp(t0 * 0.1, 2.0, 220.0);
     float t = t0 + hash12(gl_FragCoord.xy + fract(uTime) * 17.0) * dt0;
-    for (int i = 0; i < 96; i++) {
+    for (int i = 0; i < 64; i++) {
       if (t >= t1 || T < 0.02) break;
       float dt = clamp(t * 0.1, 2.0, 220.0);
       vec3 p = uCamPos + rd * t;
