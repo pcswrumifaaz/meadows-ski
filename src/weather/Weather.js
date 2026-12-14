@@ -52,7 +52,7 @@ export class Weather {
     if (this.real - this.lastState > 0.25) { this.state = this.sim.state(this.simT); this.lastState = this.real; this._refreshLocal(); this._lights(); this._text(); }
     const w = this.state.profile.wind(1800); this.D.x += w.u * this.driftScale * dt; this.D.z += -w.v * this.driftScale * dt;
     if (!this.builder.job && this.real - this.buildStart > 2) this._beginBuild();
-    if (this.builder.job && this.builder.step(3)) this._publish();
+    if (this.builder.job && this.builder.step(1.5)) this._publish();
     const u = this.pass.uniforms; u.uShift.value.set(this.D.x - this.shownD.x, 0, this.D.z - this.shownD.z); u.uWind.value.set(-this.D.x * 0.0042, 0, -this.D.z * 0.0042); u.uTime.value = this.real;
     const L = this.local, dens = L.S > 0.02 ? clamp(Math.sqrt(L.S / (L.snow ? 2.5 : 4)), 0.05, 1) : 0, surf = L.wind;
     this.precip.update(this.camera.position, dens, L.snow, [surf.u * 0.5, -surf.v * 0.5], this.real);
