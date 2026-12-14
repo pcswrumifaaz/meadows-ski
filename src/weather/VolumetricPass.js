@@ -4,7 +4,7 @@ import { QUAD_VERT, VOLUME_FRAG } from './shaders.js';
 
 export class VolumetricPass {
   constructor(renderer, scene, camera, fieldTex, noiseTex) {
-    this.renderer = renderer; this.scene = scene; this.camera = camera; this.scale = 0.5; this.rt = null;
+    this.renderer = renderer; this.scene = scene; this.camera = camera; this.scale = 0.9; this.rt = null;
     const v3 = () => ({ value: new THREE.Vector3() });
     this.uniforms = { tColor: { value: null }, tDepth: { value: null }, tField: { value: fieldTex }, tNoise: { value: noiseTex },
       uProjInv: { value: camera.projectionMatrixInverse }, uViewInv: { value: camera.matrixWorld }, uCamPos: v3(), uBoxMin: v3(), uBoxSize: { value: new THREE.Vector3(24000, 4800, 24000) },
