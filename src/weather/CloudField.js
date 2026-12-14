@@ -48,8 +48,8 @@ export class FieldBuilder {
       const gx = ((hs[Math.min(nx - 1, i + 1) + nx * k] - hs[Math.max(0, i - 1) + nx * k]) / (dx * (i === 0 || i === nx - 1 ? 1 : 2))), gz = ((hs[i + nx * Math.min(nz - 1, k + 1)] - hs[i + nx * Math.max(0, k - 1)]) / (dz * (k === 0 || k === nz - 1 ? 1 : 2)));
       const w = vx * gx + vz * gz, lift = clamp(w * 700, -500, 900);              // terrain-forced ascent (m/s) and the cloud lift it implies (m)
       const px = (x + J.driftX) * 0.00016, pz = (z + J.driftZ) * 0.00016, n2 = fbm2(px, pz, 3), nF = fbm2(px * 1.7 + 11, pz * 1.7 - 5, 9);
-      const m = cover >= 0.98 ? 1 : smooth(1 - cover - 0.12, 1 - cover + 0.12, n2), base = zB - 0.7 * lift, top = zT + 0.35 * lift, depth = Math.max(1, top - base);
-      const fogMask = smooth(0.12, 0.5, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
+      const m = cover >= 0.98 ? 1 : smooth(1 - cover - 0.12, 1 - cover + 0.12, n2);
+      const base = zB - 0.7 * lift + 400 * (fbm2(px * 1.3 + 3, pz * 1.3 - 7, 21) - 0.5), top = zT + 0.35 * lift + 600 * (fbm2(px * 1.3 - 9, pz * 1.3 + 4, 22) - 0.5), depth = Math.max(1, top - base);      const fogMask = smooth(0.12, 0.5, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
         if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(1.1, 0.4 * 0.0022 * (L.z - base)) * smooth(top, top - 0.25 * depth, L.z) * m;
