@@ -21,7 +21,7 @@ const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 40
 camera.position.set(250, 300, 350);
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
@@ -94,8 +94,8 @@ renderer.setAnimationLoop(() => {
     fps = Math.round(fpsFrames * 1000 / elapsed);
     fpsFrames = 0; fpsSince = now;
     let scale = weather.pass.scale;
-    if (fps < 40 && scale > 0.35) scale = Math.max(0.35, scale - 0.05);
-    else if (fps > 50 && scale < 0.6) scale = Math.min(0.6, scale + 0.025);
+    if (fps < 38 && scale > 0.75) scale = Math.max(0.75, scale - 0.025);
+    else if (fps > 48 && scale < 0.9) scale = Math.min(0.9, scale + 0.025);
     if (scale !== weather.pass.scale) { weather.pass.scale = scale; weather.pass.resize(); }
   }
 });
