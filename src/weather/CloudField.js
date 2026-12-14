@@ -1,18 +1,3 @@
-// Builds the 3D weather field the shader raymarches.
-// Channels (uint8):
-// R = liquid water content * 100 (g/m3)
-// G = precipitation * 30 (mm/h liquid)
-//
-// Features:
-// - 3D fractal cloud noise
-// - Vertical cloud turbulence
-// - Large-scale cloud structures
-// - Small-scale density variation
-// - Wind-driven cloud movement
-// - Terrain-forced cloud lifting
-// - Humidity-driven fog
-// - Temperature-dependent precipitation
-// - Incremental field generation
 
 import { CONFIG } from '../core/config.js';
 import { Z_REF } from './WeatherSim.js';
@@ -136,10 +121,10 @@ function fbm3(x, y, z, seed = 0) {
   );
 }
 
-/**
- * Generates a tileable 3D noise volume.
- * Intended for GPU texture use in the cloud shader.
- */
+// ------------------------------------------------------------
+// TILEABLE 3D NOISE TEXTURE
+// ------------------------------------------------------------
+
 export function makeNoise3D(n = 64) {
   const out = new Uint8Array(n * n * n);
 
@@ -220,12 +205,6 @@ export class FieldBuilder {
     this.version = 0;
   }
 
-  /**
-   * Start building a weather field.
-   *
-   * ground(x,z) -> world height
-   * driftX/Z -> wind-driven cloud displacement
-   */
   begin({
     cx,
     cz,
@@ -248,7 +227,10 @@ export class FieldBuilder {
 
     const pf = state.profile;
 
-    // Terrain height sampling.
+    // --------------------------------------------------------
+    // TERRAIN HEIGHT SAMPLING
+    // --------------------------------------------------------
+
     const h = new Float32Array(nx * nz);
 
     for (let k = 0; k < nz; k++) {
@@ -294,13 +276,19 @@ export class FieldBuilder {
       hs = o;
     }
 
-    // Wind.
+    // --------------------------------------------------------
+    // WIND
+    // --------------------------------------------------------
+
     const wnd = pf.wind(1800);
 
     const vx = wnd.u;
     const vz = -wnd.v;
 
-    // Atmospheric layers.
+    // --------------------------------------------------------
+    // ATMOSPHERIC LAYERS
+    // --------------------------------------------------------
+
     const layers = [];
 
     for (let j = 0; j < ny; j++) {
@@ -329,10 +317,10 @@ export class FieldBuilder {
     };
   }
 
-  /**
-   * Incrementally build the weather field.
-   * Returns true when finished.
-   */
+  // ----------------------------------------------------------
+  // INCREMENTAL FIELD GENERATION
+  // ----------------------------------------------------------
+
   step(maxMs = 4) {
     const J = this.job;
 
@@ -388,7 +376,7 @@ export class FieldBuilder {
       const lift = clamp(w * 700, -500, 900);
 
       // ------------------------------------------------------
-      // HORIZONTAL CLOUD STRUCTURE
+      // HORIZONTAL WEATHER STRUCTURE
       // ------------------------------------------------------
 
       const px = (x + J.driftX) * 0.00016;
@@ -404,7 +392,11 @@ export class FieldBuilder {
 
       const m = cover >= 0.98
         ? 1
-        : smooth(1 - cover - 0.12, 1 - cover + 0.12, n2);
+        : smooth(
+            1 - cover - 0.12,
+            1 - cover + 0.12,
+            n2
+          );
 
       // ------------------------------------------------------
       // CLOUD BASE AND TOP
@@ -440,11 +432,8 @@ export class FieldBuilder {
           : 0;
 
       // ------------------------------------------------------
-      // VOLUMETRIC CLOUD FIELD
+      // 3D VOLUMETRIC CLOUD GENERATION
       // ------------------------------------------------------
-      // Evaluate the 3D field at every height, including just outside
-      // the old 2D base/top. This lets 3D noise actually reshape the
-      // cloud boundary instead of only decorating its interior.
 
       for (let j = 0; j < ny; j++) {
         const L = layers[j];
@@ -455,42 +444,56 @@ export class FieldBuilder {
         let lwc = 0;
 
         if (cloudy) {
-          // Coordinates are tied to world-space altitude, not normalized
-          // cloud height. This prevents the noise from stretching when
-          // cloud depth changes and gives the sides real 3D structure.
+          // Stable world-space noise coordinates.
           const nx3 = px * 0.85;
           const ny3 = (L.z - zB) * 0.00035;
           const nz3 = pz * 0.85;
 
-          // Low-frequency 3D domain warp. Each axis is displaced
-          // independently so the cloud boundary folds and billows in
-          // X, Y and Z instead of forming vertically extruded columns.
+          // --------------------------------------------------
+          // 3D DOMAIN WARP
+          // --------------------------------------------------
+          // Displace all three axes independently.
+          // This creates actual volumetric boundary variation.
+
           const warpX = noise3(
-            nx3 + 4.1, ny3 + 1.7, nz3 - 2.3,
-            2, seed + 61
+            nx3 + 4.1,
+            ny3 + 1.7,
+            nz3 - 2.3,
+            2,
+            seed + 61
           ) - 0.5;
 
           const warpY = noise3(
-            nx3 - 3.2, ny3 + 5.4, nz3 + 1.1,
-            2, seed + 62
+            nx3 - 3.2,
+            ny3 + 5.4,
+            nz3 + 1.1,
+            2,
+            seed + 62
           ) - 0.5;
 
           const warpZ = noise3(
-            nx3 + 7.3, ny3 - 2.6, nz3 - 6.2,
-            2, seed + 63
+            nx3 + 7.3,
+            ny3 - 2.6,
+            nz3 - 6.2,
+            2,
+            seed + 63
           ) - 0.5;
 
           const wx = nx3 + warpX * 0.75;
           const wy = ny3 + warpY * 0.48;
           const wz = nz3 + warpZ * 0.75;
 
-          // Large billowing masses.
+          // --------------------------------------------------
+          // MULTISCALE 3D CLOUD STRUCTURE
+          // --------------------------------------------------
+
           const large = fbm3(
-            wx, wy, wz,
+            wx,
+            wy,
+            wz,
             seed + 10
           );
 
-          // Medium-scale cauliflower-like lobes.
           const medium = fbm3(
             wx * 2.2 + 7,
             wy * 1.8 - 2,
@@ -498,8 +501,6 @@ export class FieldBuilder {
             seed + 30
           );
 
-          // Fine erosion. Kept weaker because the field has 100 m
-          // vertical voxels and cannot represent arbitrarily tiny detail.
           const fine = fbm3(
             wx * 3.4 - 12,
             wy * 2.6 + 3,
@@ -507,7 +508,6 @@ export class FieldBuilder {
             seed + 50
           );
 
-          // A separate 3D signal changes the cloud edge with altitude.
           const edgeNoise = noise3(
             wx * 1.35,
             wy * 1.6,
@@ -516,15 +516,17 @@ export class FieldBuilder {
             seed + 70
           );
 
+          // Combined volumetric signal.
           const densityNoise =
             large * 0.50 +
             medium * 0.30 +
             fine * 0.12 +
             edgeNoise * 0.08;
 
-          // Independently deform the lower and upper boundaries in 3D.
-          // These are real displaced boundaries, not just density detail
-          // painted inside the original 2D envelope.
+          // --------------------------------------------------
+          // DEFORMED CLOUD BASE AND TOP
+          // --------------------------------------------------
+
           const baseDisplacement =
             (large - 0.5) * 260 +
             (medium - 0.5) * 120;
@@ -533,9 +535,16 @@ export class FieldBuilder {
             (edgeNoise - 0.5) * 300 +
             (fine - 0.5) * 110;
 
-          const deformedBase = base - baseDisplacement;
-          const deformedTop = top + topDisplacement;
-          const deformedDepth = Math.max(1, deformedTop - deformedBase);
+          const deformedBase =
+            base - baseDisplacement;
+
+          const deformedTop =
+            top + topDisplacement;
+
+          const deformedDepth = Math.max(
+            1,
+            deformedTop - deformedBase
+          );
 
           const distanceToBoundary = Math.min(
             L.z - deformedBase,
@@ -548,17 +557,28 @@ export class FieldBuilder {
             distanceToBoundary
           );
 
-          // Turn the old horizontal coverage mask into a 3D mask.
-          // The 3D term breaks up the vertical wall at cloud edges.
+          // --------------------------------------------------
+          // TRUE 3D COVERAGE BOUNDARY
+          // --------------------------------------------------
+          // Do not force overcast coverage to 1.
+          // The 3D field must still be able to shape the silhouette.
+
           const coverageField =
-            m + (large - 0.5) * 0.52 + (medium - 0.5) * 0.16;
+            (m - 0.5) * 0.70 +
+            (large - 0.5) * 0.85 +
+            (medium - 0.5) * 0.25 +
+            (edgeNoise - 0.5) * 0.20;
 
-          const coverageMask = cover >= 0.98
-            ? 1
-            : smooth(0.16, 0.66, coverageField);
+          const coverageMask = smooth(
+            -0.10,
+            0.35,
+            coverageField
+          );
 
-          // Normalized height is used only for the broad atmospheric
-          // profile; it no longer determines the 3D noise coordinates.
+          // --------------------------------------------------
+          // VERTICAL CLOUD PROFILE
+          // --------------------------------------------------
+
           const height01 = clamp(
             (L.z - deformedBase) / deformedDepth,
             0,
@@ -569,9 +589,10 @@ export class FieldBuilder {
             smooth(0.0, 0.10, height01) *
             smooth(1.0, 0.68, height01);
 
-          // Remove the artificial minimum density that previously filled
-          // every point inside the envelope. This allows real gaps and
-          // rounded, separated billows to form in the volume.
+          // --------------------------------------------------
+          // CLOUD DENSITY
+          // --------------------------------------------------
+
           const density = smooth(
             0.30,
             0.57,
@@ -580,7 +601,8 @@ export class FieldBuilder {
 
           const baseDensity = Math.min(
             1.1,
-            0.4 * 0.0022 * Math.max(0, L.z - deformedBase)
+            0.4 * 0.0022 *
+              Math.max(0, L.z - deformedBase)
           );
 
           lwc =
@@ -626,7 +648,7 @@ export class FieldBuilder {
 
       J.col++;
 
-      // Avoid blocking the game thread.
+      // Keep generation incremental.
       if (
         (J.col & 15) === 0 &&
         performance.now() - t0 > maxMs
