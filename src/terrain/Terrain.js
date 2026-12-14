@@ -65,7 +65,7 @@ void main() {
   }
   float cloudTransmittance = exp(-min(cloudOpticalDepth * 0.5, 20.0));
   float diffuse = max(dot(n, sunDir), 0.0);
-  vec3 lighting = uAmbient + uSunColor * cloudTransmittance * diffuse * 2.0;
+  vec3 lighting = uAmbient + uSunColor * cloudTransmittance * diffuse;
   vec3 outgoingLight = vColor * uTint * lighting;
   outColor = vec4(outgoingLight, 1.0);
   #include <tonemapping_fragment>
@@ -74,6 +74,7 @@ void main() {
 
 const makeTerrainMaterial = (tint = 0xffffff) => new THREE.ShaderMaterial({
   glslVersion: THREE.GLSL3,
+  vertexColors: true,
   vertexShader: TERRAIN_VERT,
   fragmentShader: TERRAIN_FRAG,
   uniforms: {
