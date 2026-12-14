@@ -1,1 +1,1 @@
-Open in StackBlitz, run `npm start`. See docs/PROJECT.md.
+Open in GitHub Pages, run `npm start`. See docs/PROJECT.md.
