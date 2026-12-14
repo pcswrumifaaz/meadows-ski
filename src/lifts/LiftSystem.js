@@ -27,7 +27,7 @@ function segPoint(cum, pts, s) { // position along a polyline of {x,y,z} by dist
 }
 
 export class LiftSystem {
-  constructor(scene, terrain) { this.terrain = terrain; this.group = new THREE.Group(); scene.add(this.group); this.items = []; this.dummy = new THREE.Object3D(); }
+  constructor(scene, terrain) { this.terrain = terrain; this.group = new THREE.Group(); scene.add(this.group); this.items = []; this.dummy = new THREE.Object3D(); this.animAccum = 0; }
 
   setData(data) {
     for (const it of this.items) { if (it.obj) this._free(it); }
@@ -109,6 +109,6 @@ export class LiftSystem {
     return { group, anim, debug: { flipped, towers: tw.length, chairs, minClear, spans: spans.length, length: spans.reduce((s, sp) => s + sp.len, 0) } };
   }
 
-  animate(dt) { for (const it of this.items) it.anim?.(dt); }
+  animate(dt) { this.animAccum += dt; if (this.animAccum < 1 / 30) return; const step = this.animAccum; this.animAccum = 0; for (const it of this.items) it.anim?.(step); }
   stats() { const b = this.items.filter(i => i.obj); return `lifts ${b.length}/${this.items.length}, towers ${b.reduce((s, i) => s + (i.debug?.towers || 0), 0)}`; }
 }
