@@ -7,6 +7,7 @@ import { TreeField } from './vegetation/TreeField.js';
 import { LiftSystem } from './lifts/LiftSystem.js';
 import { RunOverlay } from './lifts/RunOverlay.js';
 import { fetchOsm } from './lifts/osmData.js';
+import { Weather } from './weather/Weather.js';
 import { CONFIG } from './core/config.js';
 import { autoLoad } from './core/autoload.js';
 import * as bakedStore from './terrain/BakedStore.js';
@@ -24,7 +25,8 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x8a9aa8, 1.1));
+const hemi = new THREE.HemisphereLight(0xdfefff, 0x8a9aa8, 1.1);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.position.set(600, 900, 400);
 scene.add(sun);
@@ -35,6 +37,8 @@ const terrain = new Terrain(scene);
 const trees = new TreeField(scene, terrain, camera);
 const lifts = new LiftSystem(scene, terrain);
 const runs = new RunOverlay(scene, terrain);
+const seedParam = new URLSearchParams(location.search).get('seed');   // add ?seed=7 to the address to replay the same weather
+const weather = new Weather({ scene, renderer, camera, terrain, sun, hemi, seed: seedParam ? +seedParam : undefined });   // simulated December weather at 100x (T changes speed, N skips 6 h)
 const setOsm = d => { lifts.setData(d); runs.setData(d); };
 
 // Once ground exists under the origin, drop the camera onto it (runs once).
@@ -76,6 +80,10 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  weather.resize();
 });
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => { lifts.animate(Math.min(clock.getDelta(), 0.1)); controls.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  lifts.animate(dt); weather.update(dt); controls.update(); weather.render();
+});

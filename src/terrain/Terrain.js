@@ -11,10 +11,10 @@ export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell =
   { size: 4096, radius: 7000  },  // 16 m cells
   { size: 8192, radius: 14000 },  // 32 m cells
 ];
-const DEBUG_TINT = false; // baked 4 m tiles red, 10 m tiles blue. Set false to turn off.
+const DEBUG_TINT = true; // baked 4 m tiles red, 10 m tiles blue. Set false to turn off.
 const MAX_ACTIVE = 8, ELEV0 = CONFIG.origin.elevM, Q = N - 1, M = N * N;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q]; // main-grid vertex index along N, S, W, E edges
-const SNOW = [0.96, 0.97, 0.99], ROCK = [0.36, 0.34, 0.33]; 
+const SNOW = [0.96, 0.97, 0.99], ROCK = [0.36, 0.34, 0.33];
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 const TOP = new Uint32Array(Q * Q * 6); // top-surface-only index, used for normals
@@ -112,7 +112,8 @@ export class Terrain {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     t.idx = new THREE.BufferAttribute(new Uint32Array(Q * Q * 6 + 4 * Q * 6), 1);
     g.setIndex(t.idx);
-    const mesh = new THREE.Mesh(g, this.mat);    mesh.position.set(t.i * t.size, 0, t.j * t.size);
+    const mesh = new THREE.Mesh(g, (DEBUG_TINT && this.tints[t.src]) || this.mat);
+    mesh.position.set(t.i * t.size, 0, t.j * t.size);
     return mesh;
   }
 

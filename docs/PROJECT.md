@@ -32,6 +32,9 @@
 - LIFTS + RUNS (written, node-tested on a fake mountain, NOT yet run on real data or in a browser): tools/fetch_osm.html (standalone) downloads OSM aerialway + piste data (16 km square) via Overpass POST and saves meadows-osm.json (put in public/data or drop on the game page; file name must contain 'osm'). src/lifts/osmProcess.js (pure) matches pylons/stations to lifts, derives speed; LiftSystem.js builds terminals, towers (poles + crossarms), sagging up/down cable strands (parabola, min 3.5 m clearance, towers raised to fit), moving chairs/cabins on a closed loop; lifts drawn downhill are flipped; missing towers are estimated every 55 m. RunOverlay.js drapes colored ribbons (green/blue/black/orange) on terrain, areas as outlines. Both rebuild when finer terrain loads (Terrain.levelAt). OSM attribution required: (c) OpenStreetMap contributors (ODbL) - add a credits line to the game UI.
 - OSM counts near the lodge (probe): 145 pylons, 13 lift lines, 22 stations, 201 piste objects.
 
+- WEATHER (written; math/physics node-tested, GLSL compiled with glslangValidator, NOT yet seen on a GPU): src/weather/. psychro.js (dew point, RH, wet-bulb, fog LWC, extinction), WeatherSim.js (seeded chain of regimes: frontal / showers / overcast / ridge / east wind; T, Td, pressure, wind, precip; profiles T(z),Td(z),RH(z); inversion + cold-pool moisture so fog forms on cold clear nights; snow level via wet-bulb; sun position; simulated, NOT real data; December climate calibrated by own tests: mean base T -3.7 C, ~230 cm snow/month, ~14% of time above 0 C, ~9% of precip as rain at base), CloudField.js (builds 96x48x96 RG8 voxel field over 24x4.8x24 km: LWC and precip; storm layers + humidity fog + terrain lift; built in 3 ms slices every ~2 s), shaders.js + VolumetricPass.js (scene to offscreen target with depth texture at 0.75 scale, then full-screen raymarch with noise detail, sun phase, sky; no MSAA), Precipitation.js (GPU snow/rain around camera), Weather.js (100x clock, lights/sky/fog, info panel). Keys: T speed (1/10/100/1000), N +6 h, V volumetric on/off, Q resolution. URL ?seed=N replays a sequence. Visual cloud drift is 10x real wind (driftScale) so clouds visibly move; extinction: 0.1875 per g/m3 LWC per m; snow 0.0035*S^0.9.
+- Trees: slight elevation tint in TreeField.elevationTint (low -6% luminance, high +4% and bluer).
+
 ## Known issues / risks
 - FIRST TEST (Safari): terrain renders, summit correct, but tiles misplaced/odd. Causes found and fixed (untested in browser, math unit-tested in node):
   1. Request bbox was non-square in degrees vs square image -> server may adjust extent. Now tileGeom.js plans a bbox/pixel grid that is square in degrees and resamples to the world grid. Cache key bumped to v2_ (old cached tiles are wrong).
@@ -41,6 +44,9 @@
 - Depends on USGS availability. Heights NAVD88 meters.
 
 ## Last session summary
+Added the full weather system (see WEATHER) and tree elevation tint. NEXT: user checks it on the GPU (screenshots of clear, storm, valley fog, snowfall); then tune look/perf (Q key), cloud drift, panel; possible follow-ups: clouds shadowing terrain, lightning-free but add wind sound, snow accumulation on ground, forecast display.
+
+## Older summary
 Added lifts and runs (see LIFTS + RUNS). NEXT: user runs tools/fetch_osm.html, checks the map and counts, puts meadows-osm.json in public/data; then view lifts in the game. Later: detailed terminal models, chair loading/unloading, lift-specific variants, lodges (OSM has 38 buildings), run labels, skiing physics.
 
 ## Older summary

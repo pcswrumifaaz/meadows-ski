@@ -9,6 +9,11 @@ import { CONFIG } from '../core/config.js';
 export const LOD = [{ max: 220 }, { max: 700 }, { max: 1800 }]; // meters from the camera to the chunk
 const BUILDS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+/** Slight elevation tint: a little darker and deeper green low down, a little lighter and bluer high up, neutral near 1750 m. Multiplies the tree colour. */
+export function elevationTint(elevM) {
+  const lo = clamp((1750 - elevM) / 350, 0, 1), hi = clamp((elevM - 1750) / 350, 0, 1);
+  return [1 - 0.10 * lo - 0.03 * hi, 1 - 0.05 * lo + 0.04 * hi, 1 - 0.10 * lo + 0.12 * hi];
+}
 const hash = (x, z, s) => { const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
 
 /** Tree size from the detected crown radius r (m) and ground elevation (m). Heights are estimates, shrinking toward the treeline. */
@@ -40,9 +45,9 @@ export class TreeField {
     let sumY = 0;
     for (let i = 0; i < n; i++) {
       const x = ch.ci * CH + data[3 * i] / 10, z = ch.cj * CH + data[3 * i + 1] / 10, r = data[3 * i + 2] / 10;
-      const y = this.terrain.getHeight(x, z) ?? 0, sz = treeSize(r, y + ELEV0), v = 0.85 + 0.25 * hash(x, z, 2);
+      const y = this.terrain.getHeight(x, z) ?? 0, sz = treeSize(r, y + ELEV0), v = 0.85 + 0.25 * hash(x, z, 2), tn = elevationTint(y + ELEV0);
       p.set(x, y - 0.2, z); q.setFromAxisAngle(up, hash(x, z, 1) * Math.PI * 2); s.set(2 * sz.radius, sz.height, 2 * sz.radius);
-      m4.compose(p, q, s).toArray(mats, i * 16); cols.set([v * 0.95, v, v * 0.95], i * 3); sumY += y;
+      m4.compose(p, q, s).toArray(mats, i * 16); cols.set([v * 0.95 * tn[0], v * tn[1], v * 0.95 * tn[2]], i * 3); sumY += y;
     }
     ch.n = n; ch.mats = mats; ch.cols = cols; ch.lvl = lvl; ch.center = new THREE.Vector3(cx, n ? sumY / n : 0, cz);
     return true;
