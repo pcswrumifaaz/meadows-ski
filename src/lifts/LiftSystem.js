@@ -153,6 +153,7 @@ export class LiftSystem {
     });
     it.obj = null;
     it.anim = null;
+    it.ride = null;
   }
 
   update() {
@@ -165,7 +166,7 @@ export class LiftSystem {
       const built = this._build(it);
       if (built) {
         if (it.obj) this._free(it);
-        it.obj = built.group; it.anim = built.anim; it.debug = built.debug; it.lvl = lvl;
+        it.obj = built.group; it.anim = built.anim; it.ride = built.ride; it.debug = built.debug; it.lvl = lvl;
         this.group.add(it.obj); budget--;
       }
     }
@@ -402,7 +403,7 @@ export class LiftSystem {
     buildTerminal(nodes[nodes.length - 1], spans[spans.length - 1], 1);
 
     // Moving cabins/chairs follow the haul-rope loop. Each part is instanced and updated together.
-    let anim = null, chairs = 0;
+    let anim = null, chairs = 0, rideData = null;
     if (CHAIR_TYPES.has(lift.type)) {
       const loop = [...up];
       const arc = (c, sign, direction) => {
@@ -420,6 +421,7 @@ export class LiftSystem {
       arc(C[0], -1, -1); loop.push(up[0]);
       const cum = [0];
       for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i].x - loop[i - 1].x, loop[i].y - loop[i - 1].y, loop[i].z - loop[i - 1].z));
+      const upLength = up.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - up[i - 1].x, p.y - up[i - 1].y, p.z - up[i - 1].z) : 0, 0);
       const cabin = lift.type === 'gondola' || lift.type === 'cable_car';
       const spacing = cabin ? 48 : lift.detachable ? 16 : 14;
       const n = Math.max(2, Math.floor(cum[cum.length - 1] / spacing)), total = cum[cum.length - 1];
@@ -458,8 +460,14 @@ export class LiftSystem {
         for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
       };
       place();
-      const speed = Number.isFinite(lift.speed) ? lift.speed : 2.3;
-      anim = dt => { phase = (phase + speed * dt) % total; place(); };
+      const speed = Number.isFinite(lift.speed) && lift.speed > 0 ? lift.speed : 2.3;
+      rideData = {
+        loop, cum, total, upLength, count: n, speed, cabin,
+        phase: 0,
+        baseX: nodes[0].x, baseZ: nodes[0].z,
+        boardZone: Math.max(22, total / n * 1.7)
+      };
+      anim = dt => { phase = (phase + speed * dt) % total; rideData.phase = phase; place(); };
     }
 
     let minClear = 1e9;
@@ -469,8 +477,49 @@ export class LiftSystem {
       if (g !== undefined) minClear = Math.min(minClear, cableY(sp, u) - g);
     }
     return {
-      group, anim,
+      group, anim, ride: rideData,
       debug: { flipped, towers: nodes.length - 2, chairs, minClear, spans: spans.length, length: spans.reduce((s, sp) => s + sp.len, 0) }
+    };
+  }
+
+
+  // Find a chair/cabin moving uphill through the lower terminal loading zone.
+  findBoardableChair(position) {
+    let best = null, bestDistance = Infinity;
+    for (const item of this.items) {
+      const ride = item.ride;
+      if (!ride || !item.obj) continue;
+      if (Math.hypot(position.x - ride.baseX, position.z - ride.baseZ) > 30) continue;
+      for (let i = 0; i < ride.count; i++) {
+        const distanceAlong = (ride.phase + i * ride.total / ride.count) % ride.total;
+        if (distanceAlong > ride.boardZone) continue;
+        const p = segPoint(ride.cum, ride.loop, distanceAlong);
+        const distance = Math.hypot(position.x - p.x, position.z - p.z);
+        if (distance < 24 && distance < bestDistance) {
+          bestDistance = distance;
+          best = { item, chairIndex: i };
+        }
+      }
+    }
+    return best;
+  }
+
+  // Pose follows the exact same loop and phase used to position the rendered chair.
+  getRidePose(rideHandle) {
+    const ride = rideHandle?.item?.ride;
+    if (!ride) return null;
+    const s = (ride.phase + rideHandle.chairIndex * ride.total / ride.count) % ride.total;
+    const p = segPoint(ride.cum, ride.loop, s);
+    const topStart = ride.upLength;
+    const nearTop = s >= topStart - 8 && s <= topStart + 23;
+    return {
+      x: p.x,
+      y: p.y - (ride.cabin ? 2.95 : 2.55),
+      z: p.z,
+      heading: Math.atan2(p.dx, -p.dz),
+      speed: ride.speed,
+      cabin: ride.cabin,
+      canExit: nearTop
     };
   }
 
