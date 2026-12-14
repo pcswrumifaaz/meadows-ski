@@ -186,16 +186,18 @@ export class SkiController {
     this.torso = new THREE.Group();
     this.torso.position.y = 0.08;
     this.pelvis.add(this.torso);
-    this.torso.add(makeCapsule(0.225, 0.43, mat.jacket, 10));
+    const jacketBody = makeCapsule(0.225, 0.43, mat.jacket, 10);
+    jacketBody.position.y = 0.22; // torso pivot is at the waist; the jacket rises toward the shoulders.
+    this.torso.add(jacketBody);
     const jacketHem = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.27), mat.jacket);
     jacketHem.position.y = -0.08;
     this.torso.add(jacketHem);
 
     const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.52, 0.012), mat.trim);
-    zipper.position.set(0, 0.015, -0.218);
+    zipper.position.set(0, 0.24, -0.218);
     this.torso.add(zipper);
     const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.36, 0.13), mat.dark);
-    backpack.position.set(0, 0.13, 0.22);
+    backpack.position.set(0, 0.22, 0.22);
     this.torso.add(backpack);
 
     // Head, helmet shell, goggles and face covering.
@@ -211,7 +213,7 @@ export class SkiController {
     goggles.position.set(0, 0.015, -0.125);
     this.head.add(goggles);
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.13, 8), mat.jacket);
-    neck.position.set(0, -0.15, 0);
+    neck.position.set(0, 0.49, 0);
     this.torso.add(neck);
 
     // Shoulder, elbow and hand pivots with poles attached at the grips.
@@ -460,7 +462,7 @@ export class SkiController {
       const counterSwing = Math.sin(this.time * (4 + speed * 3) + (side > 0 ? Math.PI : 0)) * 0.035 * speed;
       arm.shoulder.rotation.x = damp(arm.shoulder.rotation.x, 0.25 + crouch * 0.25 + (airborne ? -0.28 : 0) + counterSwing, 8, dt);
       arm.shoulder.rotation.z = damp(arm.shoulder.rotation.z, -side * 0.12 + bank * 0.20, 8, dt);
-      arm.elbow.rotation.x = damp(arm.elbow.rotation.x, -0.46 - (tuck ? 0.10 : 0) + (airborne ? -0.18 : 0), 8, dt);
+      arm.elbow.rotation.x = damp(arm.elbow.rotation.x, -0.06 - (tuck ? 0.08 : 0) + (airborne ? -0.12 : 0), 8, dt);
       arm.hand.rotation.x = damp(arm.hand.rotation.x, 0.12 + counterSwing, 8, dt);
       arm.pole.rotation.x = damp(arm.pole.rotation.x, 0.05 + Math.abs(steer) * 0.08, 8, dt);
     }
