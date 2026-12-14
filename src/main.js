@@ -1,4 +1,3 @@
-
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
@@ -46,9 +45,8 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 
-// Real shadow mapping
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Disable shadow maps to eliminate unstable terrain shadowing.
+renderer.shadowMap.enabled = false;
 
 document.body.appendChild(renderer.domElement);
 
@@ -56,7 +54,6 @@ document.body.appendChild(renderer.domElement);
 // REAL SUNLIGHT AND SKY ILLUMINATION
 // --------------------------------------------------
 
-// Sky illumination
 const hemi = new THREE.HemisphereLight(
   0xdcecff,
   0x65705e,
@@ -65,7 +62,6 @@ const hemi = new THREE.HemisphereLight(
 
 scene.add(hemi);
 
-// Directional sunlight
 const sun = new THREE.DirectionalLight(
   0xfff3df,
   3.0
@@ -76,25 +72,8 @@ const sunOffset = new THREE.Vector3(600, 900, 400);
 sun.position.copy(sunOffset);
 sun.target.position.set(0, 0, 0);
 
-sun.castShadow = true;
-
-// Shadow resolution
-sun.shadow.mapSize.set(2048, 2048);
-
-// Shadow coverage
-const shadowCamera = sun.shadow.camera;
-
-shadowCamera.left = -2200;
-shadowCamera.right = 2200;
-shadowCamera.top = 2200;
-shadowCamera.bottom = -2200;
-
-shadowCamera.near = 1;
-shadowCamera.far = 6000;
-
-sun.shadow.bias = -0.00015;
-sun.shadow.normalBias = 0.025;
-sun.shadow.radius = 3;
+// Keep directional sunlight, but do not render shadow maps.
+sun.castShadow = false;
 
 scene.add(sun);
 scene.add(sun.target);
@@ -209,13 +188,9 @@ const tick = () => {
   lifts.update();
   runs.update();
 
-  // Keep the sunlight and shadow coverage centered
-  // around the currently streamed terrain area.
+  // Keep the sun's direction consistent as the camera moves.
   sun.target.position.copy(controls.target);
-
-  sun.position
-    .copy(controls.target)
-    .add(sunOffset);
+  sun.position.copy(controls.target).add(sunOffset);
 
   hud.textContent =
     'Meadows Ski | ' +
@@ -287,10 +262,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
 
   lifts.animate(dt);
-
   weather.update(dt);
-
   controls.update();
-
   weather.render();
 });
