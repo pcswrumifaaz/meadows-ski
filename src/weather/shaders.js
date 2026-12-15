@@ -80,7 +80,12 @@ void main() {
         float n1 = texture(tNoise, p * 0.0042 + uWind).r;
         float n2 = texture(tNoise, p * 0.019 + uWind * 4.5238).r;
         float detail = clamp(0.25 + 1.5 * (0.65 * n1 + 0.35 * n2), 0.0, 1.7);
-        float ext = (0.1875 * lwc * detail + 0.0035 * pow(S, 0.9)) * uDensity;
+        // Once the camera is inside cloud, reduce only cloud extinction by 6x.
+        // Keep precipitation attenuation and views from outside the cloud unchanged.
+        float cameraLwc = fieldAt(uCamPos).r * 2.55;
+        float cameraInsideCloud = smoothstep(0.02, 0.12, cameraLwc);
+        float cloudExtinction = mix(1.0, 1.0 / 6.0, cameraInsideCloud);
+        float ext = (0.1875 * lwc * detail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
         vec2 fl = fieldAt(p + uSunDir * 220.0);
         float od = 0.1875 * fl.r * 2.55 * 220.0 * 2.0;
         float cosT = dot(rd, uSunDir);
