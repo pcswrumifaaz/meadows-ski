@@ -77,14 +77,14 @@ export class Weather {
     if (this.sun) {
       this.sun.position.set(...sun.dir.map(v => v * 1000));
       this.sun.color.setRGB(sunRgb.x / sunPeak, sunRgb.y / sunPeak, sunRgb.z / sunPeak, THREE.LinearSRGBColorSpace);
-      this.sun.intensity = sunPeak * 1.4;
+      this.sun.intensity = sunPeak * 2.0;
     }
     const skyPeak = Math.max(zen.x, zen.y, zen.z, 1e-5), groundPeak = Math.max(hor.x, hor.y, hor.z, 1e-5);
     const ambientPeak = Math.max(u.uAmbient.value.x, u.uAmbient.value.y, u.uAmbient.value.z);
     if (this.hemi) {
       this.hemi.color.setRGB(zen.x / skyPeak, zen.y / skyPeak, zen.z / skyPeak, THREE.LinearSRGBColorSpace);
       this.hemi.groundColor.setRGB(hor.x / groundPeak, hor.y / groundPeak, hor.z / groundPeak, THREE.LinearSRGBColorSpace);
-      this.hemi.intensity = Math.max(0.28, ambientPeak * 2.2);
+      this.hemi.intensity = Math.max(0.18, ambientPeak * 1.45);
     }
     if (this.scene.fog) { this.scene.fog.color.setRGB(hor.x, hor.y, hor.z); this.scene.fog.near = 3000; this.scene.fog.far = lerp(26000, 6000, clamp((this.local.RH - 0.75) / 0.25, 0, 1) * 0.7 + clamp(this.local.S / 3, 0, 1) * 0.3); }
     if (this.scene.background && this.scene.background.isColor) this.scene.background.setRGB(hor.x, hor.y, hor.z);
