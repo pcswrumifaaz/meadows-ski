@@ -59,15 +59,32 @@ function makeSnowTexture() {
 }
 const SNOW_TEXTURE = makeSnowTexture();
 
-const makeTerrainMaterial = (tint = 0xffffff) => new THREE.MeshPhysicalMaterial({
-  color: tint,
-  map: SNOW_TEXTURE,
-  vertexColors: true,
-  roughness: 0.48,
-  metalness: 0.015,
-  clearcoat: 0.28,
-  clearcoatRoughness: 0.32
-});
+const makeTerrainMaterial = (tint = 0xffffff) => {
+  const material = new THREE.MeshPhysicalMaterial({
+    color: tint,
+    map: SNOW_TEXTURE,
+    vertexColors: true,
+    roughness: 0.42,
+    metalness: 0.015,
+    clearcoat: 0.38,
+    clearcoatRoughness: 0.24
+  });
+
+  // Keep the stronger snow lighting local to terrain: boost only direct sunlight,
+  // while reducing indirect fill so terrain shadows stay visibly dark.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      reflectedLight.directDiffuse *= 4.0;
+      reflectedLight.directSpecular *= 2.0;
+      reflectedLight.indirectDiffuse *= 0.32;
+      reflectedLight.indirectSpecular *= 0.55;`
+    );
+  };
+  material.customProgramCacheKey = () => 'terrain-sun-contrast-v1';
+  return material;
+};
 
 export class Terrain {
   constructor(scene) {
