@@ -83,24 +83,22 @@ function addCable(group, strand) {
   group.add(mesh);
 }
 
-function buildChairTemplates() {
+function buildChairTemplates(seats = 4) {
   const frame = [], pads = [];
-  // Four-place chair: hanger, grip, seat frame, back frame, footrest and arm rests.
+  const width = Math.max(1.55, seats * 0.56 + 0.28), edge = width * 0.5 - 0.12;
+  // Per-seat cushions and back pads follow the lift's stated chair capacity.
   addRodPart(frame, [0, 0.08, 0], [0, -1.36, 0], 0.052);
   addBoxPart(frame, [0.34, 0.12, 0.22], [0, -0.12, 0]);
-  addBoxPart(frame, [2.45, 0.12, 0.13], [0, -1.36, 0.04]);
-  addBoxPart(frame, [2.35, 0.10, 0.14], [0, -1.90, 0.05]);
-  addBoxPart(frame, [2.4, 0.09, 0.10], [0, -1.96, -0.31]);
-  addBoxPart(frame, [2.35, 0.09, 0.10], [0, -1.96, 0.38]);
-  for (const x of [-1.08, 1.08]) {
+  addBoxPart(frame, [width, 0.12, 0.13], [0, -1.36, 0.04]);
+  addBoxPart(frame, [width - 0.1, 0.10, 0.14], [0, -1.90, 0.05]);
+  addBoxPart(frame, [width, 0.09, 0.10], [0, -1.96, -0.31]);
+  addBoxPart(frame, [width, 0.09, 0.10], [0, -1.96, 0.38]);
+  for (const x of [-edge, edge]) {
     addRodPart(frame, [x, -1.36, 0.02], [x, -1.93, 0.04], 0.045);
     addRodPart(frame, [x, -1.35, -0.25], [x, -1.93, -0.25], 0.035);
     addRodPart(frame, [x, -1.34, -0.25], [x, -1.32, 0.28], 0.035);
   }
-  for (const x of [-0.78, -0.26, 0.26, 0.78]) {
-    addBoxPart(pads, [0.48, 0.13, 0.52], [x, -1.78, 0.06]);
-    addBoxPart(pads, [0.48, 0.48, 0.10], [x, -1.48, -0.26]);
-  }
+  for (let i = 0; i < seats; i++) { const x = (i - (seats - 1) / 2) * (width / seats); addBoxPart(pads, [width / seats - 0.06, 0.13, 0.52], [x, -1.78, 0.06]); addBoxPart(pads, [width / seats - 0.06, 0.48, 0.10], [x, -1.48, -0.26]); }
   const chairFrame = merge(frame), chairPads = merge(pads);
 
   const cabinBody = [], cabinGlass = [], cabinTrim = [];
@@ -119,8 +117,9 @@ function buildChairTemplates() {
   const bubble = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
   return { chairFrame, chairPads, cabinBody: merge(cabinBody), cabinGlass: merge(cabinGlass), cabinTrim: merge(cabinTrim), bubble };
 }
-const TEMPLATES = buildChairTemplates();
-for (const g of Object.values(TEMPLATES)) SHARED_GEOMETRIES.add(g);
+const TEMPLATE_CACHE = new Map();
+function templatesForSeats(n) { if (!TEMPLATE_CACHE.has(n)) { const t = buildChairTemplates(n); for (const g of Object.values(t)) SHARED_GEOMETRIES.add(g); TEMPLATE_CACHE.set(n,t); } return TEMPLATE_CACHE.get(n); }
+const TEMPLATES = templatesForSeats(4);
 
 function segPointRaw(cum, pts, s) {
   const total = cum[cum.length - 1];
@@ -150,7 +149,10 @@ export class LiftSystem {
     this.items = [];
     this.dummy = new THREE.Object3D();
     this.animAccum = 0;
+    this.speedMode = 'normal'; this.speedMultiplier = 1;
   }
+
+  setSpeedMode(mode) { const p = { slow:0.65, normal:1, fast:1.25, express:1.5 }; if (!(mode in p)) return false; this.speedMode=mode; this.speedMultiplier=p[mode]; return true; }
 
   setData(data) {
     for (const it of this.items) if (it.obj) this._free(it);
@@ -436,6 +438,10 @@ export class LiftSystem {
       for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i].x - loop[i - 1].x, loop[i].y - loop[i - 1].y, loop[i].z - loop[i - 1].z));
       const upLength = up.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - up[i - 1].x, p.y - up[i - 1].y, p.z - up[i - 1].z) : 0, 0);
       const cabin = lift.type === 'gondola' || lift.type === 'cable_car';
+    const match = String(lift.name || '').match(/\b(2|3|4|6|8)[ -]?(?:person|seat|pack)\b/i);
+    const rawSeats = Number(lift.seats ?? lift.chair_capacity ?? match?.[1] ?? 4);
+    const seats = Math.max(2, Math.min(8, Number.isFinite(rawSeats) ? Math.round(rawSeats) : 4));
+    const chairTemplates = templatesForSeats(seats);
       const spacing = cabin ? 48 : lift.detachable ? 16 : 14;
       const n = Math.max(2, Math.floor(cum[cum.length - 1] / spacing)), total = cum[cum.length - 1];
       const bubbleChair = !cabin && !!lift.bubble;
@@ -444,8 +450,8 @@ export class LiftSystem {
         new THREE.InstancedMesh(TEMPLATES.cabinGlass, M.glass, n),
         new THREE.InstancedMesh(TEMPLATES.cabinTrim, M.steelDark, n)
       ] : [
-        new THREE.InstancedMesh(TEMPLATES.chairFrame, M.chair, n),
-        new THREE.InstancedMesh(TEMPLATES.chairPads, M.cushion, n),
+        new THREE.InstancedMesh(chairTemplates.chairFrame, M.chair, n),
+        new THREE.InstancedMesh(chairTemplates.chairPads, M.cushion, n),
         ...(bubbleChair ? [new THREE.InstancedMesh(TEMPLATES.bubble, M.bubble, n)] : [])
       ];
       for (const mesh of meshes) { mesh.frustumCulled = false; mesh.castShadow = true; group.add(mesh); }
@@ -456,13 +462,13 @@ export class LiftSystem {
         for (let i = 0; i < n; i++) {
           const p = segPoint(cum, loop, (phase + i * total / n) % total);
           this.dummy.position.set(p.x, p.y, p.z);
-          this.dummy.rotation.set(0, Math.atan2(-p.dx, -p.dz), 0);
+          this.dummy.rotation.set(0, Math.atan2(-p.dx, -p.dz) + Math.PI, 0);
           this.dummy.scale.set(1, 1, 1); this.dummy.updateMatrix();
           for (const mesh of meshes) {
             if (mesh.geometry === TEMPLATES.bubble) {
               bubbleDummy.position.set(p.x, p.y - 1.35, p.z);
-              bubbleDummy.rotation.set(0, Math.atan2(p.dx, p.dz), 0);
-              bubbleDummy.scale.set(1.28, 0.95, 0.92);
+              bubbleDummy.rotation.set(0, Math.atan2(p.dx, p.dz) + Math.PI, 0);
+              bubbleDummy.scale.set(Math.max(1.28, seats * 0.30), 0.95, 0.92);
               bubbleDummy.updateMatrix();
               mesh.setMatrixAt(i, bubbleDummy.matrix);
             } else {
@@ -473,9 +479,9 @@ export class LiftSystem {
         for (const mesh of meshes) mesh.instanceMatrix.needsUpdate = true;
       };
       place();
-      const speed = Number.isFinite(lift.speed) && lift.speed > 0 ? lift.speed : 2.3;
+      const baseSpeed = Number.isFinite(lift.speed) && lift.speed > 0 ? lift.speed : 2.3;
       rideData = {
-        loop, cum, total, upLength, count: n, speed, cabin,
+        loop, cum, total, upLength, count: n, baseSpeed, speed: baseSpeed * this.speedMultiplier, cabin, seats,
         phase: 0,
         baseX: nodes[0].x, baseZ: nodes[0].z,
         boardZone: Math.max(22, total / n * 1.7)
@@ -534,8 +540,9 @@ export class LiftSystem {
       x: p.x,
       y: p.y - (ride.cabin ? 2.95 : 2.55),
       z: p.z,
-      heading: Math.atan2(p.dx, -p.dz),
-      speed: ride.speed,
+      heading: Math.atan2(p.dx, -p.dz) + Math.PI,
+      speed: ride.baseSpeed * this.speedMultiplier,
+      seats: ride.seats,
       cabin: ride.cabin,
       canExit: nearTop
     };
@@ -548,7 +555,7 @@ export class LiftSystem {
 
   stats() {
     const built = this.items.filter(i => i.obj);
-    return 'lifts ' + built.length + '/' + this.items.length + ', towers ' +
+    return 'lifts ' + built.length + '/' + this.items.length + ', speed ' + this.speedMode + ', towers ' +
       built.reduce((sum, i) => sum + (i.debug?.towers || 0), 0);
   }
 }
