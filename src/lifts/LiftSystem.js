@@ -541,7 +541,7 @@ export class LiftSystem {
       x: p.x,
       y: p.y - (ride.cabin ? 2.95 : 2.55),
       z: p.z,
-      heading: Math.atan2(p.dx, -p.dz) + Math.PI,
+      heading: Math.atan2(p.dx, -p.dz),
       speed: ride.baseSpeed * this.speedMultiplier,
       seats: ride.seats,
       cabin: ride.cabin,
