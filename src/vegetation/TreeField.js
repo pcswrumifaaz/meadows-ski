@@ -6,7 +6,7 @@ import { makeConifer, makeTreeBillboardTexture, makeTreeBillboardGeometry } from
 import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
-export const LOD = [{ max: 130 }, { max: 330 }, { max: 780 }, { max: Infinity }];
+export const LOD = [{ max: 130 }, { max: 330 }, { max: 650 }, { max: Infinity }];
 const BATCH_CHUNKS = 4, BATCH_M = CH * BATCH_CHUNKS;
 const CLUSTERS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
 const LOD_BOUNDS = LOD.slice(0, -1).map(x => x.max);
