@@ -142,13 +142,13 @@ export class FieldBuilder {
         const yWorld = L.z;
         // Persistent small cumulus: detached rounded cells roughly 0.5-1.2 km across.
         // These are sampled in XYZ, not drawn as cards or screen-facing sprites.
-        if (yWorld > 4950 && yWorld < 7000) {
+        if (yWorld > 4950 && yWorld < 6500) {
           const tinyBroad = valueNoise3(along / 1550, yWorld / 560, across / 1550, J.seed + 301);
           const tinyFine = valueNoise3(along / 780, yWorld / 310, across / 780, J.seed + 307);
           const tinyShape = 0.72 * tinyBroad + 0.28 * tinyFine;
           const tinyOccupancy = smooth(0.735, 0.835, tinyShape);
-          const tinyBase = smooth(5050, 5350, yWorld);
-          const tinyTop = smooth(6900, 6550, yWorld);
+          const tinyBase = smooth(5050, 5250, yWorld);
+          const tinyTop = smooth(6350, 6050, yWorld);
           const tinyLwc = 0.115 * tinyOccupancy * tinyBase * tinyTop * volumeFade;
           lwc = Math.max(lwc, tinyLwc);
         }
