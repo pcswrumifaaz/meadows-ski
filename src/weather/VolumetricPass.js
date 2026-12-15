@@ -4,10 +4,10 @@ import { QUAD_VERT, VOLUME_FRAG } from './shaders.js';
 import { GRID } from './CloudField.js';
 
 export class VolumetricPass {
-  constructor(renderer, scene, camera, fieldTex, noiseTex) {
+  constructor(renderer, scene, camera, fieldTex) {
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.scale = 0.9; this.rt = null;
     const v3 = () => ({ value: new THREE.Vector3() });
-    this.uniforms = { tColor: { value: null }, tDepth: { value: null }, tField: { value: fieldTex }, tNoise: { value: noiseTex },
+    this.uniforms = { tColor: { value: null }, tDepth: { value: null }, tField: { value: fieldTex },
       uProjInv: { value: camera.projectionMatrixInverse }, uViewInv: { value: camera.matrixWorld }, uCamPos: v3(), uBoxMin: v3(), uBoxSize: { value: new THREE.Vector3(GRID.sx, GRID.sy, GRID.sz) },
       uShift: v3(), uWind: v3(), uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: v3(), uSkyZenith: v3(), uSkyHorizon: v3(), uAmbient: v3(), uTime: { value: 0 }, uDensity: { value: 1 } };
     this.material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: QUAD_VERT, fragmentShader: VOLUME_FRAG, uniforms: this.uniforms, depthTest: false, depthWrite: false });
