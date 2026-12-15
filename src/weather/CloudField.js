@@ -6,7 +6,7 @@ import { CONFIG } from '../core/config.js';
 import { Z_REF } from './WeatherSim.js';
 import { clamp } from './psychro.js';
 
-export const GRID = { nx: 96, ny: 48, nz: 96, sx: 24000, sy: 4800, sz: 24000, y0: -1200 };   // world meters; y0 = bottom (elevation = y + origin.elevM)
+export const GRID = { nx: 96, ny: 96, nz: 96, sx: 24000, sy: 9600, sz: 24000, y0: -1200 };   // world meters; y0 = bottom (elevation = y + origin.elevM)
 const ELEV0 = CONFIG.origin.elevM, smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const hash2 = (i, j, s) => { let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(s | 0, 2147483629); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 export function noise2(x, z, s = 0) { const i = Math.floor(x), j = Math.floor(z), fx = x - i, fz = z - j, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
@@ -114,6 +114,13 @@ export class FieldBuilder {
       const warpX = (noise2(cloudX * 0.00031, cloudZ * 0.00031, J.seed + 31) - 0.5) * 1250;
       const warpZ = (noise2(cloudX * 0.00031 + 13, cloudZ * 0.00031 - 9, J.seed + 32) - 0.5) * 1250;
       const sx = cloudX + warpX, sz = cloudZ + warpZ;
+      const windLen = Math.max(1, Math.hypot(vx, vz));
+      const along = cloudX * (vx / windLen) + cloudZ * (vz / windLen);
+      const across = -cloudX * (vz / windLen) + cloudZ * (vx / windLen);
+      // Cirrus and small fair-weather cumulus are independent 3D populations, so they
+      // remain present even when the main synoptic cloud cover is zero.
+      const cirrusBase = 7250 + (valueNoise3(cloudX / 9000, 0, cloudZ / 9000, J.seed + 401) - 0.5) * 500;
+      const cirrusTop = 9850 + (valueNoise3(cloudX / 7600, 0, cloudZ / 7600, J.seed + 409) - 0.5) * 220;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
         if (cloudy && cloudMask > 0) {
@@ -131,6 +138,35 @@ export class FieldBuilder {
           const convectiveProfile = 0.78 + 0.30 * smooth(0.18, 0.88, height01);
           lwc = 1.02 * occupancy * cloudMask * lowerEdge * upperEdge * convectiveProfile * volumeFade;
         }
+
+        const yWorld = L.z;
+        // Persistent small cumulus: detached rounded cells roughly 0.5-1.2 km across.
+        // These are sampled in XYZ, not drawn as cards or screen-facing sprites.
+        if (yWorld > 4950 && yWorld < 7000) {
+          const tinyBroad = valueNoise3(along / 1550, yWorld / 560, across / 1550, J.seed + 301);
+          const tinyFine = valueNoise3(along / 780, yWorld / 310, across / 780, J.seed + 307);
+          const tinyShape = 0.72 * tinyBroad + 0.28 * tinyFine;
+          const tinyOccupancy = smooth(0.735, 0.835, tinyShape);
+          const tinyBase = smooth(5050, 5350, yWorld);
+          const tinyTop = smooth(6900, 6550, yWorld);
+          const tinyLwc = 0.115 * tinyOccupancy * tinyBase * tinyTop * volumeFade;
+          lwc = Math.max(lwc, tinyLwc);
+        }
+
+        // High-altitude cirrus: sparse, elongated filaments with nonzero depth in all
+        // three axes. Wind-relative coordinates stretch the wisps without flattening them.
+        if (yWorld > 7000 && yWorld < 10020) {
+          const cirrusBroad = valueNoise3(along / 8200, yWorld / 1550, across / 3400, J.seed + 421);
+          const cirrusFine = valueNoise3(along / 3900, yWorld / 720, across / 1500, J.seed + 433);
+          const fibers = 1 - Math.abs(2 * cirrusFine - 1);
+          const veil = smooth(0.43, 0.70, cirrusBroad);
+          const strands = smooth(0.70, 0.91, fibers);
+          const lower = smooth(cirrusBase, cirrusBase + 420, yWorld);
+          const upper = smooth(cirrusTop, cirrusTop - 520, yWorld);
+          const cirrusLwc = 0.018 * veil * strands * lower * upper * volumeFade;
+          lwc = Math.max(lwc, cirrusLwc);
+        }
+
         if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
       }
