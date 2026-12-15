@@ -14,9 +14,9 @@ export function noise1(x, s = 0) { const i = Math.floor(x), f = x - i, u = f * f
 // Each regime: ranges [lo, hi] are sampled per event. Dref = dew-point depression at Z_REF in clear air (K); zBase/zTop = cloud layer (m ASL);
 // vm = extra dew point (K) trapped in a valley cold pool; cover = cloud fraction; Speak = peak precipitation (mm/h liquid); wind = speed at Z_REF (m/s); dir = direction wind blows FROM (deg); inv = night inversion strength (K).
 const R = {
-  frontal:  { dur: [10, 28], Tmean: [-6.5, 0.8], amp: 1.2, lapse: -5.0, Dref: [0.1, 0.5], zBase: [450, 900], zTop: [5000, 7500], cover: 1.0, Speak: [0.5, 2.6], wind: [9, 20], dir: [205, 255], pmsl: [992, 1006], inv: 0, vm: 0 },
-  showers:  { dur: [6, 18], Tmean: [-9, -2.5], amp: 2.2, lapse: -6.5, Dref: [3, 6], zBase: [1100, 1900], zTop: [2800, 4600], cover: [0.4, 0.75], Speak: [0.35, 1.2], wind: [7, 16], dir: [265, 320], pmsl: [1003, 1014], inv: 0, vm: 0 },
-  overcast: { dur: [6, 24], Tmean: [-7, 0], amp: 1.5, lapse: -5.5, Dref: [1.5, 4], zBase: [2300, 2500], zTop: [3100, 3700], cover: [0.85, 1.0], Speak: [0, 0.15], wind: [2, 9], dir: [180, 300], pmsl: [1013, 1024], inv: [1, 3], vm: [1, 2] },
+  frontal:  { dur: [10, 28], Tmean: [-6.5, 0.8], amp: 1.2, lapse: -5.0, Dref: [0.1, 1.0], zBase: [450, 1000], zTop: [2600, 4200], cover: [0.78, 0.96], Speak: [0.5, 2.6], wind: [9, 20], dir: [205, 255], pmsl: [992, 1006], inv: 0, vm: 0 },
+  showers:  { dur: [6, 18], Tmean: [-9, -2.5], amp: 2.2, lapse: -6.5, Dref: [2.5, 7], zBase: [1100, 1900], zTop: [2600, 3900], cover: [0.36, 0.72], Speak: [0.35, 1.2], wind: [7, 16], dir: [265, 320], pmsl: [1003, 1014], inv: 0, vm: 0 },
+  overcast: { dur: [6, 24], Tmean: [-7, 0], amp: 1.5, lapse: -5.5, Dref: [0.8, 5.5], zBase: [2200, 2500], zTop: [2900, 3700], cover: [0.68, 0.94], Speak: [0, 0.15], wind: [2, 9], dir: [180, 300], pmsl: [1013, 1024], inv: [1, 3], vm: [1, 2] },
   ridge:    { dur: [10, 40], Tmean: [-6, 1.0], amp: 4.5, lapse: -5.0, Dref: [6, 12], zBase: 1500, zTop: 1600, cover: 0, Speak: 0, wind: [1, 6], dir: [0, 360], pmsl: [1022, 1036], inv: [4, 9], vm: [2, 5] },
   east:     { dur: [12, 48], Tmean: [-12, -3], amp: 3, lapse: -6.0, Dref: [11, 18], zBase: 1500, zTop: 1600, cover: 0, Speak: 0, wind: [8, 18], dir: [60, 110], pmsl: [1018, 1030], inv: [0, 1], vm: 0 },
 };
@@ -57,8 +57,13 @@ export class WeatherSim {
     const T = p.Tmean + p.amp * diurnal + 2 * (noise1(t / 14400, 11 + this.seed) - 0.5);
     const nightF = clamp((Math.cos(2 * Math.PI * (hod - 3) / 24) + 0.3) / 1.3, 0, 1);            // 1 at ~3-6 am, 0 in the afternoon
     const dTinv = p.inv * (0.15 + 0.85 * nightF), S = Math.max(0, lerp(this._precip(a, t), this._precip(b, t), w));
-    const wspd = Math.max(0.3, p.wind * (0.85 + 0.3 * noise1(t / 1800, 5 + this.seed))), dir = ((p.dir % 360) + 360) % 360;
-    const st = { t, hod, regime: w < 0.5 ? a.name : b.name, blend: w, T, Dref: p.Dref, lapse: p.lapse, zInv: p.zInv, dTinv, vm: p.vm, zBase: p.zBase, zTop: p.zTop, cover: clamp(p.cover, 0, 1), pmsl: p.pmsl + 0.8 * (noise1(t / 20000, 3) - 0.5), windSpeed: wspd, windDir: dir, S };
+    const wspd = Math.max(0.3, p.wind * (0.78 + 0.44 * noise1(t / 1500, 5 + this.seed))), dir = ((p.dir % 360) + 360) % 360;
+    // Moisture changes on multiple time scales instead of staying almost fixed for an entire regime.
+    // Positive anomalies lower dew-point depression (higher RH); short pulses ride on slower moist/dry periods.
+    const moistureSwing = (noise1(t / 2600, 91 + this.seed) - 0.5) * 3.6
+                        + (noise1(t / 720, 103 + this.seed) - 0.5) * 1.5;
+    const Dref = clamp(p.Dref - moistureSwing, 0.05, 22);
+    const st = { t, hod, regime: w < 0.5 ? a.name : b.name, blend: w, T, Dref, lapse: p.lapse, zInv: p.zInv, dTinv, vm: p.vm, zBase: p.zBase, zTop: p.zTop, cover: clamp(p.cover, 0, 1), pmsl: p.pmsl + 0.8 * (noise1(t / 20000, 3) - 0.5), windSpeed: wspd, windDir: dir, S };
     const pf = this.profile(st); st.profile = pf;
     st.Td = pf.Td(Z_REF); st.RH = pf.RH(Z_REF); st.Tw = wetBulb(T, st.RH); st.pStn = stationPressure(st.pmsl, Z_REF);
     st.phase = S < 0.02 ? 'none' : st.Tw <= 0.3 ? 'snow' : st.Tw <= 1.5 ? 'mixed' : 'rain';
@@ -73,7 +78,10 @@ export class WeatherSim {
     const Tfree = z => Tref + lapse * (z - Z_REF) / 1000, Ttop = Tfree(zInv);
     const T = z => (dTinv > 0.01 && z < zInv) ? Ttop - dTinv * (zInv - Math.max(z, Z_FLOOR)) / (zInv - Z_FLOOR) : Tfree(z);
     const pool = z => (dTinv > 0.01 && z < zInv) ? st.vm * (zInv - Math.max(z, Z_FLOOR)) / (zInv - Z_FLOOR) : 0;      // cold-pool air keeps its moisture
-    const Tdu = z => (z <= Z_REF ? Tdref + 1.8 * (Z_REF - z) / 1000 : Tdref - 4 * (z - Z_REF) / 1000) + pool(z);            // dew point of unsaturated air (moisture ~ conserved)
+    // Layered moisture filaments vary dew point with height and drift slowly over time.
+    const moistureLayer = z => (noise1((z + st.t * 0.035) / 520, 211 + this.seed) - 0.5) * 2.6
+                             + (noise1((z - st.t * 0.012) / 185, 223 + this.seed) - 0.5) * 0.9;
+    const Tdu = z => (z <= Z_REF ? Tdref + 1.8 * (Z_REF - z) / 1000 : Tdref - 4 * (z - Z_REF) / 1000) + pool(z) + moistureLayer(z);
     const clearD = z => Math.max(0, T(z) - Tdu(z));                                                          // cooling below Tdu makes fog: the cap
     const layerD = z => z < zBase ? 0.2 + 3.5 * (zBase - z) / 1000 : z <= zTop ? 0 : 3 + 8 * (z - zTop) / 1000;
     const D = z => cover < 0.02 ? clearD(z) : (1 - cover) * clearD(z) + cover * layerD(z);
