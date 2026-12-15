@@ -115,6 +115,8 @@ export class SkiController {
     this._targetQuaternion = new THREE.Quaternion();
     this._cameraTarget = new THREE.Vector3();
     this._cameraDesired = new THREE.Vector3();
+    this._cameraLook = new THREE.Vector3();
+    this._cameraLookInitialized = false;
   }
 
   _buildSkier() {
@@ -321,7 +323,8 @@ export class SkiController {
     for (let i = 0; i < this.skiRigs.length; i++) {
       const ski = this.skiRigs[i];
       const side = i === 0 ? -1 : 1;
-      ski.rotation.x = damp(ski.rotation.x, seated ? -Math.PI / 2 : 0, 8, dt);
+      // Ski boards stay roughly horizontal while the seated legs hang below the chair.
+      ski.rotation.x = damp(ski.rotation.x, 0, 12, dt);
       ski.rotation.y = damp(ski.rotation.y, 0, 8, dt);
       ski.rotation.z = damp(ski.rotation.z, 0, 8, dt);
       ski.position.x = damp(ski.position.x, side * 0.19, 8, dt);
@@ -656,8 +659,19 @@ export class SkiController {
       this.position.y + 1.08 + Math.sin(this.cameraPitch) * this.cameraDistance,
       this.position.z + Math.cos(yaw) * horizontal
     );
-    this.camera.position.lerp(this._cameraDesired, 1 - Math.exp(-7.5 * Math.max(dt, 0.001)));
-    this.camera.lookAt(this._cameraTarget);
+    if (!this._cameraLookInitialized) {
+      this._cameraLook.copy(this._cameraTarget);
+      this.camera.position.copy(this._cameraDesired);
+      this._cameraLookInitialized = true;
+    } else {
+      // Faster follow response prevents a long rubber-band effect, especially at lift speed.
+      const followRate = this.liftRide ? 28 : 17;
+      const positionAlpha = 1 - Math.exp(-followRate * Math.max(dt, 0));
+      const targetAlpha = 1 - Math.exp(-22 * Math.max(dt, 0));
+      this.camera.position.lerp(this._cameraDesired, positionAlpha);
+      this._cameraLook.lerp(this._cameraTarget, targetAlpha);
+    }
+    this.camera.lookAt(this._cameraLook);
   }
 
   stats() {
