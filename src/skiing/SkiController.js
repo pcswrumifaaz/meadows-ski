@@ -8,6 +8,7 @@ const HEIGHT_SAMPLE = 4;       // terrain gradient sample spacing, metres
 const SUBSTEP = 1 / 60;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const damp = (a, b, rate, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-rate * dt));
+const angleDelta = (target, current) => Math.atan2(Math.sin(target - current), Math.cos(target - current));
 
 function makeCapsule(radius, length, material, radial = 9) {
   const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 4, radial), material);
@@ -38,6 +39,8 @@ export class SkiController {
     this.jumpQueued = false;
     this.steer = 0;
     this.turnRate = 0;
+    this.skid = 0;
+    this.hockeyStopActive = false;
     this.cameraYawOffset = 0;
     this.cameraPitch = 0.20;
     this.cameraDistance = 9;
@@ -290,6 +293,8 @@ export class SkiController {
     this.speedKmh = Math.hypot(this.velocity.x, this.velocity.z) * 3.6;
     this.steer = 0;
     this.turnRate = 0;
+    this.skid = 0;
+    this.hockeyStopActive = false;
     this.normal.set(0, 1, 0);
     this.root.position.copy(this.position);
   }
@@ -349,6 +354,10 @@ export class SkiController {
     this.heading = 0;
     this.grounded = true;
     this.landingPulse = 0;
+    this.skid = 0;
+    this.hockeyStopActive = false;
+    this.steer = 0;
+    this.turnRate = 0;
   }
 
   _sampleSlope(x, z, centerHeight) {
@@ -388,43 +397,95 @@ export class SkiController {
     let vz = this.velocity.z;
     let speed = Math.hypot(vx, vz);
 
+    // Gravity accelerates the skier down the actual terrain gradient. The
+    // normalized tangent-plane projection avoids exaggerated acceleration on steeper faces.
+    let slope = { gx: 0, gz: 0 };
     if (this.grounded) {
-      const slope = this._sampleSlope(this.position.x, this.position.z, ground);
+      slope = this._sampleSlope(this.position.x, this.position.z, ground);
       const gradeScale = 1 / (1 + slope.gx * slope.gx + slope.gz * slope.gz);
-      // Gravity projected onto the local terrain tangent plane.
       vx += -slope.gx * G * gradeScale * dt;
       vz += -slope.gz * G * gradeScale * dt;
     }
-
-    // Carving: rotate the travel vector at a speed-dependent yaw rate. At low speed
-    // steering is deliberately gentle; at speed it produces a broad, controllable arc.
     speed = Math.hypot(vx, vz);
-    const speedFactor = clamp(speed / 3.5, 0, 1);
-    const turnRate = steerInput * (0.18 + 0.78 * clamp(speed / 13, 0, 1)) * speedFactor;
-    const turn = turnRate * dt * (this.grounded ? 1 : 0.28);
-    if (Math.abs(turn) > 1e-7) {
+
+    // A+S / D+S deliberately rotates the skier across the direction of travel,
+    // then scrubs speed hard like a hockey stop. S alone is a controlled snowplow brake.
+    const hockeyStop = this.grounded && braking && Math.abs(steerInput) > 0.5;
+    let turnRate = 0;
+    let skidTarget = 0;
+
+    if (hockeyStop) {
+      if (speed > 0.12) {
+        const travelHeading = Math.atan2(vx, -vz);
+        const stopHeading = travelHeading + steerInput * 1.48;
+        const delta = angleDelta(stopHeading, this.heading);
+        const yawStep = clamp(delta, -7.2 * dt, 7.2 * dt);
+        this.heading += yawStep;
+        turnRate = yawStep / Math.max(dt, 1e-5);
+        skidTarget = clamp(Math.abs(angleDelta(this.heading, travelHeading)) / 1.12, 0, 1);
+
+        const stopDeceleration = 10.8 + Math.min(speed * 0.17, 3.2);
+        const stoppedSpeed = Math.max(0, speed - stopDeceleration * dt);
+        if (stoppedSpeed < 0.08) {
+          vx = 0;
+          vz = 0;
+        } else {
+          const scale = stoppedSpeed / speed;
+          vx *= scale;
+          vz *= scale;
+        }
+      } else {
+        // Keep the skis set across the fall line while holding the stop at rest.
+        const downhillHeading = Math.atan2(-slope.gx, slope.gz);
+        if (Math.abs(slope.gx) + Math.abs(slope.gz) > 1e-4) {
+          const stopHeading = downhillHeading + steerInput * 1.48;
+          const delta = angleDelta(stopHeading, this.heading);
+          const yawStep = clamp(delta, -3.0 * dt, 3.0 * dt);
+          this.heading += yawStep;
+          turnRate = yawStep / Math.max(dt, 1e-5);
+        }
+        skidTarget = 1;
+      }
+    } else if (this.grounded && speed > 0.5 && Math.abs(steerInput) > 0.01) {
+      // Edge grip creates a speed-sensitive carved arc. Turn rate falls as
+      // speed rises, so high-speed turns naturally open into wider-radius turns.
+      turnRate = steerInput * clamp(9.0 / Math.max(speed, 5), 0.28, 1.60);
+      const turn = turnRate * dt;
       const c = Math.cos(turn), s = Math.sin(turn);
       const rx = vx * c - vz * s;
       const rz = vx * s + vz * c;
       vx = rx;
       vz = rz;
+      this.heading = Math.atan2(vx, -vz);
+    } else if (this.grounded && speed > 0.35) {
+      // Release the edges and let the skis settle back onto the direction of travel.
+      const travelHeading = Math.atan2(vx, -vz);
+      const delta = angleDelta(travelHeading, this.heading);
+      const yawStep = clamp(delta, -8.0 * dt, 8.0 * dt);
+      this.heading += yawStep;
+      turnRate = yawStep / Math.max(dt, 1e-5);
+    } else if (Math.abs(steerInput) > 0.01) {
+      // At walking speed, allow a small pivot rather than requiring momentum to turn.
+      turnRate = steerInput * (this.grounded ? 2.0 : 0.45);
+      this.heading += turnRate * dt;
     }
 
-    if (pushing && speed < MAX_SPEED) {
+    // Pole/skate push is intentionally weak and only helps get moving on flats.
+    if (pushing && !braking && speed < 4.5) {
       const fx = Math.sin(this.heading), fz = -Math.cos(this.heading);
-      vx += fx * 1.9 * dt;
-      vz += fz * 1.9 * dt;
+      vx += fx * 0.55 * dt;
+      vz += fz * 0.55 * dt;
     }
 
     speed = Math.hypot(vx, vz);
     if (speed > 1e-5) {
-      // Aerodynamic drag is quadratic; tucking reduces it. Snow friction remains
-      // small when gliding, while the brake applies a strong opposing force.
-      const aero = tuck ? 0.00048 : 0.00115;
-      const friction = this.grounded ? 0.24 : 0.035;
-      const brakeForce = braking ? 8.5 : 0;
-      const carveScrub = Math.abs(steerInput) * (this.grounded ? 0.22 : 0.04);
-      const decel = aero * speed * speed + friction + brakeForce + carveScrub;
+      // Quadratic air resistance plus small ski/snow resistance. Tucking lowers drag;
+      // it does not create free acceleration or an unrealistic speed boost.
+      const aero = tuck ? 0.00155 : 0.00235;
+      const rolling = this.grounded ? 0.09 : 0.025;
+      const snowplowBrake = braking && !hockeyStop && this.grounded ? 3.4 : 0;
+      const carveScrub = Math.abs(steerInput) * (this.grounded && !hockeyStop ? 0.10 : 0);
+      const decel = aero * speed * speed + rolling + snowplowBrake + carveScrub;
       const newSpeed = Math.max(0, speed - decel * dt);
       const factor = newSpeed / speed;
       vx *= factor;
@@ -438,6 +499,8 @@ export class SkiController {
       vz *= factor;
     }
 
+    this.skid = damp(this.skid, skidTarget, hockeyStop ? 11 : 5.5, dt);
+    this.hockeyStopActive = hockeyStop;
     const nextX = this.position.x + vx * dt;
     const nextZ = this.position.z + vz * dt;
     const nextGround = this.terrain.getHeight(nextX, nextZ);
@@ -472,7 +535,6 @@ export class SkiController {
 
     speed = Math.hypot(vx, vz);
     this.speedKmh = speed * 3.6;
-    if (speed > 0.45) this.heading = Math.atan2(vx, -vz);
     this.steer = steerInput;
     this.turnRate = turnRate;
   }
@@ -527,24 +589,26 @@ export class SkiController {
   _animate(dt) {
     const speed = clamp(this.speedKmh / 115, 0, 1);
     const steer = this.steer;
+    const skid = clamp(this.skid, 0, 1);
     const turnIntensity = clamp(Math.abs(this.turnRate) * (this.speedKmh / 3.6) / G, 0, 1.5);
     const bank = -Math.sign(steer) * clamp(Math.atan(turnIntensity) * 0.58, 0, 0.50);
     const airborne = !this.grounded;
     const tuck = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const pushing = this.keys.has('KeyW');
-    const crouch = 0.12 + speed * 0.10 + (tuck ? 0.17 : 0) + (airborne ? 0.08 : 0);
+    const crouch = 0.12 + speed * 0.10 + (tuck ? 0.17 : 0) + (airborne ? 0.08 : 0) + skid * 0.20;
     const bounce = Math.sin(this.time * (5 + speed * 5)) * 0.012 * speed;
 
+    // The upper body counterbalances the skis; a stop lowers the hips and opens the stance.
     this.pelvis.rotation.z = damp(this.pelvis.rotation.z, bank * 0.42, 8, dt);
-    this.torso.rotation.z = damp(this.torso.rotation.z, bank, 7, dt);
+    this.torso.rotation.z = damp(this.torso.rotation.z, bank * (1 - skid * 0.28), 7, dt);
     this.torso.rotation.x = damp(this.torso.rotation.x, -crouch + (pushing ? -0.045 : 0), 7, dt);
-    this.torso.position.y = 0.08 + bounce - this.landingPulse * 0.045;
+    this.torso.position.y = 0.08 + bounce - this.landingPulse * 0.045 - skid * 0.045;
     this.head.rotation.z = damp(this.head.rotation.z, -bank * 0.42, 8, dt);
-    this.head.rotation.x = damp(this.head.rotation.x, 0.03 + speed * 0.025, 7, dt);
+    this.head.rotation.x = damp(this.head.rotation.x, 0.03 + speed * 0.025 + skid * 0.035, 7, dt);
 
-    const kneeFlex = 0.28 + speed * 0.20 + (tuck ? 0.22 : 0) + (airborne ? 0.18 : 0) + this.landingPulse * 0.18;
+    const kneeFlex = 0.28 + speed * 0.20 + (tuck ? 0.22 : 0) + (airborne ? 0.18 : 0) + this.landingPulse * 0.18 + skid * 0.24;
     for (const leg of this.legs) {
-      leg.upper.rotation.x = damp(leg.upper.rotation.x, 0.10 + crouch * 0.55, 9, dt);
+      leg.upper.rotation.x = damp(leg.upper.rotation.x, 0.10 + crouch * 0.55 + skid * 0.10, 9, dt);
       leg.lower.rotation.x = damp(leg.lower.rotation.x, -kneeFlex, 9, dt);
     }
 
@@ -552,18 +616,26 @@ export class SkiController {
       const side = arm.side;
       const counterSwing = Math.sin(this.time * (4 + speed * 3) + (side > 0 ? Math.PI : 0)) * 0.035 * speed;
       arm.shoulder.rotation.x = damp(arm.shoulder.rotation.x, 0.25 + crouch * 0.25 + (airborne ? -0.28 : 0) + counterSwing, 8, dt);
-      arm.shoulder.rotation.z = damp(arm.shoulder.rotation.z, -side * 0.12 + bank * 0.20, 8, dt);
-      arm.elbow.rotation.x = damp(arm.elbow.rotation.x, -0.06 - (tuck ? 0.08 : 0) + (airborne ? -0.12 : 0), 8, dt);
+      arm.shoulder.rotation.z = damp(arm.shoulder.rotation.z, -side * (0.12 + skid * 0.17) + bank * 0.20, 8, dt);
+      arm.elbow.rotation.x = damp(arm.elbow.rotation.x, -0.06 - (tuck ? 0.08 : 0) + (airborne ? -0.12 : 0) - skid * 0.10, 8, dt);
       arm.hand.rotation.x = damp(arm.hand.rotation.x, 0.12 + counterSwing, 8, dt);
-      arm.pole.rotation.x = damp(arm.pole.rotation.x, 0.05 + Math.abs(steer) * 0.08, 8, dt);
+      arm.pole.rotation.x = damp(arm.pole.rotation.x, 0.05 + Math.abs(steer) * 0.08 + skid * 0.12, 8, dt);
     }
 
+    // Each ski has its own edge angle, yaw and stance animation. During a hockey
+    // stop they spread slightly and yaw into the skid instead of staying rigidly glued.
     for (let i = 0; i < this.skiRigs.length; i++) {
       const side = i === 0 ? -1 : 1;
       const ski = this.skiRigs[i];
-      ski.rotation.z = damp(ski.rotation.z, bank * 0.30, 9, dt);
-      ski.rotation.y = damp(ski.rotation.y, steer * 0.045, 9, dt);
-      ski.rotation.x = damp(ski.rotation.x, airborne ? -0.045 : Math.sin(this.time * 7 + side) * 0.008 * speed, 8, dt);
+      const differentialYaw = steer * (0.045 + speed * 0.012) + side * steer * 0.025;
+      const skiYaw = differentialYaw * (1 - skid * 0.45) - steer * skid * 0.085;
+      const edgeAngle = bank * 0.30 + side * steer * 0.035 + side * skid * 0.045;
+      const foreAft = side * steer * 0.025 + (i === 0 ? -1 : 1) * skid * 0.045;
+      ski.rotation.z = damp(ski.rotation.z, edgeAngle, 10, dt);
+      ski.rotation.y = damp(ski.rotation.y, skiYaw, 10, dt);
+      ski.rotation.x = damp(ski.rotation.x, airborne ? -0.045 : Math.sin(this.time * 7 + side) * 0.008 * speed + skid * 0.025, 8, dt);
+      ski.position.x = damp(ski.position.x, side * (0.19 + skid * 0.055), 9, dt);
+      ski.position.z = damp(ski.position.z, foreAft, 9, dt);
     }
 
     this.skier.position.y = bounce + this.landingPulse * 0.035;
@@ -588,7 +660,7 @@ export class SkiController {
       const pose = this.liftSystem?.getRidePose(this.liftRide);
       return `Lift · ${Math.round(this.speedKmh)} km/h · ${pose?.canExit ? 'E to unload' : 'Riding uphill'}`;
     }
-    const state = !this.grounded ? 'Airborne' : Math.abs(this.steer) > 0.05 && this.speedKmh > 5 ? 'Carving' : 'Gliding';
+    const state = !this.grounded ? 'Airborne' : this.hockeyStopActive ? 'Hockey stop' : this.keys.has('KeyS') ? 'Braking' : Math.abs(this.steer) > 0.05 && this.speedKmh > 5 ? 'Carving' : 'Gliding';
     return `${Math.round(this.speedKmh)} km/h · ${state} · E near lift`;
   }
 }
