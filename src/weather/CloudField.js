@@ -13,6 +13,27 @@ export function noise2(x, z, s = 0) { const i = Math.floor(x), j = Math.floor(z)
   return (hash2(i, j, s) * (1 - u) + hash2(i + 1, j, s) * u) * (1 - v) + (hash2(i, j + 1, s) * (1 - u) + hash2(i + 1, j + 1, s) * u) * v; }
 const fbm2 = (x, z, s) => 0.55 * noise2(x, z, s) + 0.3 * noise2(x * 2.1, z * 2.1, s + 7) + 0.15 * noise2(x * 4.3, z * 4.3, s + 13);
 
+// Build a stack of distinct, fairly thin cloud decks inside the regime's broad cloud envelope.
+// Each deck is 150-300 m (about 500-1,000 ft) thick. Gaps stay clear; peak liquid-water
+// content is kept comparable to the old solid deck rather than fading the clouds out.
+function makeCloudBands(base, top) {
+  const span = Math.max(0, top - base);
+  if (span < 150) return [{ base, top }];
+  let seed = (Math.floor(base * 17) ^ Math.floor(top * 31) ^ 0x5f3759df) >>> 0;
+  const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const bands = [];
+  let z = base + 30 + rand() * 90;
+  while (z < top - 120 && bands.length < 16) {
+    const thickness = 150 + rand() * 150;
+    const bandTop = Math.min(top, z + thickness);
+    if (bandTop - z >= 120) bands.push({ base: z, top: bandTop });
+    z = bandTop + 90 + rand() * 160;
+  }
+  // Keep at least one substantial deck if the available envelope is unusually shallow.
+  if (!bands.length) bands.push({ base, top });
+  return bands;
+}
+
 /** Periodic 3D value noise. The integer lattice wraps exactly at each octave,
  * so the 64^3 texture has no seams on any axis when sampled with RepeatWrapping. */
 const fade5 = t => t * t * t * (t * (t * 6 - 15) + 10);
@@ -67,12 +88,13 @@ export class FieldBuilder {
     let hs = h; for (let p = 0; p < 3; p++) { const o = new Float32Array(h.length); for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) { let s = 0, c = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const ii = i + a, kk = k + b; if (ii >= 0 && ii < nx && kk >= 0 && kk < nz) { s += hs[ii + nx * kk]; c++; } } o[i + nx * k] = s / c; } hs = o; }
     const wnd = pf.wind(1800), vx = wnd.u, vz = -wnd.v;                      // wind in world axes (x east, z south)
     const layers = []; for (let j = 0; j < ny; j++) { const z = y0 + (j + 0.5) * dy + ELEV0; layers.push({ z, fog: pf.fog(z), snow: pf.Tw(z) <= 0.3 }); }
-    this.job = { bx, bz, dx, dz, dy, nx, ny, nz, h, hs, vx, vz, layers, state, driftX, driftZ, col: 0, seed: state.seed || 0 };
+    const cloudBands = makeCloudBands(state.zBase, state.zTop);
+    this.job = { bx, bz, dx, dz, dy, nx, ny, nz, h, hs, vx, vz, layers, cloudBands, state, driftX, driftZ, col: 0, seed: state.seed || 0 };
   }
 
   /** Work for up to maxMs. Returns true when the field is finished (then front/boxMin/version are updated). */
   step(maxMs = 4) {
-    const J = this.job; if (!J) return true; const t0 = performance.now(), { nx, ny, nz, dx, dz, hs, vx, vz, layers, state } = J, d = this.back, cover = state.cover, S = state.S;
+    const J = this.job; if (!J) return true; const t0 = performance.now(), { nx, ny, nz, dx, dz, hs, vx, vz, layers, cloudBands, state } = J, d = this.back, cover = state.cover, S = state.S;
     const zB = state.zBase, zT = state.zTop, cloudy = cover > 0.02;
     while (J.col < nx * nz) {
       const i = J.col % nx, k = (J.col / nx) | 0, x = J.bx + (i + 0.5) * dx, z = J.bz + (k + 0.5) * dz;
@@ -83,7 +105,17 @@ export class FieldBuilder {
       const fogMask = smooth(0.12, 0.5, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
-        if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(0.92, 0.4 * 0.0017 * (L.z - base)) * smooth(base, base + 0.14 * depth, L.z) * smooth(top, top - 0.24 * depth, L.z) * m;
+        if (cloudy && m > 0) {
+          // Thin stacked decks with soft edges and full interior density; empty gaps remain genuinely clear.
+          for (const band of cloudBands) {
+            const thickness = band.top - band.base;
+            if (L.z > band.base && L.z < band.top) {
+              const shape = smooth(band.base, band.base + thickness * 0.2, L.z)
+                          * smooth(band.top, band.top - thickness * 0.2, L.z);
+              lwc = Math.max(lwc, 0.62 * shape * m);
+            }
+          }
+        }
         if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
       }
