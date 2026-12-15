@@ -74,7 +74,8 @@ void main() {
                       * step(0.0, cameraFieldUv.z) * step(cameraFieldUv.z, 1.0);
   float cameraLwc = fieldAt(uCamPos).r * 2.55 * cameraInField;
   float cameraInsideCloud = smoothstep(0.02, 0.12, cameraLwc);
-  float cloudExtinction = mix(1.0, 1.0 / 6.0, cameraInsideCloud);
+  // Reduce extinction to one-fifteenth while the camera is inside a cloud.
+  float cloudExtinction = mix(1.0, 1.0 / 15.0, cameraInsideCloud);
   if (t1 > t0) {
     float dt0 = clamp(t0 * 0.1, 2.0, 220.0);
     float t = t0 + hash12(gl_FragCoord.xy + fract(uTime) * 17.0) * dt0;
