@@ -190,7 +190,7 @@ export class LiftSystem {
     let line = lift.line.map(p => [p[0], p[1]]), pylons = lift.pylons.map(p => ({ ...p })), L0 = lift.length;
     const gs = line.map(p => T.getHeight(p[0], p[1]));
     if (gs[0] === undefined || gs[gs.length - 1] === undefined) return null;
-    const flipped = gs[0] > gs[gs.length - 1] + 10;
+    const flipped = gs[0] > gs[gs.length - 1];
     if (flipped) { line = line.reverse(); pylons = pylons.map(p => ({ ...p, s: L0 - p.s })).reverse(); }
     const at = s => {
       let acc = 0;
