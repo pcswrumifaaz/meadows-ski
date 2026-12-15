@@ -13,7 +13,7 @@ const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', '
 const SPEEDS = [1, 10, 100, 1000];
 
 export class Weather {
-  constructor({ scene, renderer, camera, terrain, sun, hemi, seed = (Math.random() * 1e6) | 0, timeScale = 100, driftScale = 10, panel = true }) {
+  constructor({ scene, renderer, camera, terrain, sun, hemi, seed = (Math.random() * 1e6) | 0, timeScale = 100, driftScale = 1, panel = true }) {
     Object.assign(this, { scene, renderer, camera, terrain, sun, hemi, timeScale, driftScale }); this.seed = seed;
     this.volumetric = true; this.sim = new WeatherSim(seed, 'overcast'); this.simT = START_T; this.real = 0; this.lastState = -1; this.state = this.sim.state(this.simT);
     this.builder = new FieldBuilder(); this.D = { x: 0, z: 0 }; this.buildD = { x: 0, z: 0 }; this.shownD = { x: 0, z: 0 }; this.buildStart = -1e9; this.local = null;
@@ -54,7 +54,11 @@ export class Weather {
   update(dt) {
     dt = Math.min(dt, 0.1); this.real += dt; this.simT += dt * this.timeScale;
     if (this.real - this.lastState > 0.25) { this.state = this.sim.state(this.simT); this.lastState = this.real; this._refreshLocal(); this._lights(); this._text(); }
-    const w = this.state.profile.wind(1800); this.D.x += w.u * this.driftScale * dt; this.D.z += -w.v * this.driftScale * dt;
+    const w = this.state.profile.wind(1800);
+    // Cloud advection uses the same accelerated clock as weather states. At x1 clouds
+    // move at the profile wind speed; x10/x100/x1000 scales both weather and advection.
+    const advection = this.timeScale * this.driftScale;
+    this.D.x += w.u * advection * dt; this.D.z += -w.v * advection * dt;
     if (!this.builder.job && this.real - this.buildStart > 2) this._beginBuild();
     if (this.builder.job && this.builder.step(1.5)) this._publish();
     const u = this.pass.uniforms; u.uShift.value.set(this.D.x - this.shownD.x, 0, this.D.z - this.shownD.z); u.uWind.value.set(-this.D.x * 0.0042, 0, -this.D.z * 0.0042); u.uTime.value = this.real;
