@@ -86,18 +86,15 @@ void main() {
       vec2 f = fieldAt(p);
       float lwc = f.r * 2.55, S = f.g * 8.5;
       if (lwc > 0.004 || S > 0.01) {
-        // Isotropic 3D noise: similar spatial scales on x/y/z make rounded billows,
-        // not horizontal sheets or vertical curtains. Broad noise forms the lobes;
-        // fine noise only perturbs their edges and adds subtle internal texture.
-        vec3 broadCoord = p * vec3(0.00016, 0.00013, 0.00016) + uWind * 0.070;
-        vec3 fineCoord = p * vec3(0.00046, 0.00038, 0.00046) + uWind * 0.190;
+        // The field already contains true 3D billow geometry. Shader noise only adds
+        // restrained density variation; it must not cut the volume into separate sheets.
+        vec3 broadCoord = p * vec3(0.00015, 0.00015, 0.00015) + uWind * 0.070;
+        vec3 fineCoord = p * vec3(0.00042, 0.00042, 0.00042) + uWind * 0.190;
         float broad3D = texture(tNoise, broadCoord).r;
         float fine3D = texture(tNoise, fineCoord).r;
-        float billowField = broad3D + (fine3D - 0.5) * 0.16;
-        float cloudBody = smoothstep(0.405, 0.57, billowField);
-        float detail = clamp(0.82 + 0.36 * fine3D, 0.78, 1.22);
+        float cloudDetail = clamp(0.90 + (broad3D - 0.5) * 0.22 + (fine3D - 0.5) * 0.10, 0.78, 1.08);
         // Keep precipitation attenuation and views from outside cloud unchanged.
-        float ext = (0.1875 * lwc * cloudBody * detail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
+        float ext = (0.1875 * lwc * cloudDetail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
         vec2 fl = fieldAt(p + uSunDir * 220.0);
         float od = 0.1875 * fl.r * 2.55 * 220.0 * 2.0;
         float cosT = dot(rd, uSunDir);
