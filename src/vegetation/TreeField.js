@@ -7,8 +7,10 @@ import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
 // Textured crossed-card trees begin at 55 m; only the immediate foreground stays fully 3D.
-export const LOD = [{ max: 55 }, { max: 180 }, { max: 500 }, { max: Infinity }];
-const BATCH_CHUNKS = 4, BATCH_M = CH * BATCH_CHUNKS;
+// Subtle texture LOD steps: preserve the silhouette while removing fine branch detail.
+export const LOD = [{ max: 120 }, { max: 300 }, { max: 650 }, { max: Infinity }];
+// One source chunk per batch gives the LOD system useful distance precision without per-tree updates.
+const BATCH_CHUNKS = 1, BATCH_M = CH * BATCH_CHUNKS;
 const CLUSTERS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
 const LOD_BOUNDS = LOD.slice(0, -1).map(x => x.max);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -42,15 +44,16 @@ export class TreeField {
     this.terrain = terrain; this.camera = camera; this.store = store;
     this.group = new THREE.Group(); scene.add(this.group);
     const treeCards = makeTreeBillboardGeometry();
-    // Every LOD, including the immediate foreground, uses the textured tree silhouette.
+    // Geometry and silhouette stay identical; only the texture's fine detail changes by LOD.
     this.geoms = [treeCards, treeCards, treeCards, treeCards];
-    // The texture is applied at every distance; crossed cards keep the close-up trees volumetric.
-    this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
-    this.cardMat = new THREE.MeshLambertMaterial({
-      map: makeTreeBillboardTexture(), vertexColors: true, side: THREE.DoubleSide,
-      alphaTest: 0.16, transparent: false, depthWrite: true
-    });
-    this.materials = [this.cardMat, this.cardMat, this.cardMat, this.cardMat];
+    this.materials = [0, 1, 2, 3].map(detail => new THREE.MeshLambertMaterial({
+      map: makeTreeBillboardTexture(detail),
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      alphaTest: 0.16,
+      transparent: false,
+      depthWrite: true
+    }));
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
     this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
     this.clearingBuckets = new Map(); this.clearingRunCount = 0; this.clearingSegmentCount = 0;
@@ -199,7 +202,8 @@ export class TreeField {
     if (!count) { batch.empty = true; batch.n = 0; return true; }
 
     const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
-    const mesh = new THREE.InstancedMesh(this.geoms[3], this.materials[3], count);
+    const initialLod = this._lodFor(this._distance(batch, this.camera.position), -1);
+    const mesh = new THREE.InstancedMesh(this.geoms[initialLod], this.materials[initialLod], count);
     mesh.instanceMatrix.array.set(count === total ? matrices : matrices.subarray(0, count * 16));
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor = new THREE.InstancedBufferAttribute(count === total ? colors : colors.slice(0, count * 3), 3);
@@ -211,7 +215,7 @@ export class TreeField {
       batch.mesh.dispose?.();
     }
     this.group.add(mesh);
-    batch.mesh = mesh; batch.n = count; batch.level = level; batch.lod = 3; batch.empty = false;
+    batch.mesh = mesh; batch.n = count; batch.level = level; batch.lod = initialLod; batch.empty = false;
     this.builtTrees += count; this.rebuilt++;
     return true;
   }
