@@ -86,20 +86,18 @@ void main() {
       vec2 f = fieldAt(p);
       float lwc = f.r * 2.55, S = f.g * 8.5;
       if (lwc > 0.004 || S > 0.01) {
-        // Shape one deep cloud body into large, rounded cumulus billows.
-        // Broad 3D structures define the lobes; smaller noise only roughens their edges.
-        // Vertical frequencies are deliberately much lower than before, avoiding flat bands.
-        vec3 broadCoord = p * vec3(0.00013, 0.00048, 0.00013) + uWind * 0.070;
-        vec3 fineCoord = p * vec3(0.00034, 0.00135, 0.00034) + uWind * 0.190;
+        // Isotropic 3D noise: similar spatial scales on x/y/z make rounded billows,
+        // not horizontal sheets or vertical curtains. Broad noise forms the lobes;
+        // fine noise only perturbs their edges and adds subtle internal texture.
+        vec3 broadCoord = p * vec3(0.00016, 0.00013, 0.00016) + uWind * 0.070;
+        vec3 fineCoord = p * vec3(0.00046, 0.00038, 0.00046) + uWind * 0.190;
         float broad3D = texture(tNoise, broadCoord).r;
         float fine3D = texture(tNoise, fineCoord).r;
-        float cloudShape3D = 0.78 * broad3D + 0.22 * fine3D;
-        float billowMask = smoothstep(0.405, 0.57, broad3D);
-        float verticalDetail = smoothstep(0.24, 0.76, cloudShape3D);
-        float detail = clamp(0.55 + 0.95 * verticalDetail, 0.25, 1.50);
-        float cloudBody = billowMask * detail;
+        float billowField = broad3D + (fine3D - 0.5) * 0.16;
+        float cloudBody = smoothstep(0.405, 0.57, billowField);
+        float detail = clamp(0.82 + 0.36 * fine3D, 0.78, 1.22);
         // Keep precipitation attenuation and views from outside cloud unchanged.
-        float ext = (0.1875 * lwc * cloudBody * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
+        float ext = (0.1875 * lwc * cloudBody * detail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
         vec2 fl = fieldAt(p + uSunDir * 220.0);
         float od = 0.1875 * fl.r * 2.55 * 220.0 * 2.0;
         float cosT = dot(rd, uSunDir);
