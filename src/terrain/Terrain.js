@@ -59,15 +59,53 @@ function makeSnowTexture() {
 }
 const SNOW_TEXTURE = makeSnowTexture();
 
+// Fine, matte snow-grain relief. A separate linear grayscale map keeps the
+// surface rough and softly irregular instead of giving it a polished ice coat.
+function makeSnowMicroTexture() {
+  const size = 256, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(size, size);
+  let seed = 92831;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const noise = new Float32Array(size * size);
+  for (let i = 0; i < noise.length; i++) noise[i] = rand();
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x;
+    const n = noise[i] * 0.5 +
+      noise[y * size + ((x + 1) & 255)] * 0.2 +
+      noise[((y + 1) & 255) * size + x] * 0.2 +
+      noise[((y + 255) & 255) * size + ((x + 255) & 255)] * 0.1;
+    const value = Math.round(224 + n * 31);
+    const p = i * 4;
+    image.data[p] = image.data[p + 1] = image.data[p + 2] = value;
+    image.data[p + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1 / 4, 1 / 4);
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  return texture;
+}
+const SNOW_MICRO_TEXTURE = makeSnowMicroTexture();
+
 const makeTerrainMaterial = (tint = 0xffffff) => {
   const material = new THREE.MeshPhysicalMaterial({
     color: tint,
     map: SNOW_TEXTURE,
+    bumpMap: SNOW_MICRO_TEXTURE,
+    bumpScale: 0.028,
+    roughnessMap: SNOW_MICRO_TEXTURE,
     vertexColors: true,
-    roughness: 0.42,
-    metalness: 0.015,
-    clearcoat: 0.38,
-    clearcoatRoughness: 0.24
+    roughness: 0.94,
+    metalness: 0,
+    clearcoat: 0,
+    clearcoatRoughness: 1
   });
 
   // Keep the stronger snow lighting local to terrain: boost only direct sunlight,
