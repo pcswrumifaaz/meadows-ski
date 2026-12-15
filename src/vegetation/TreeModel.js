@@ -47,9 +47,9 @@ export function makeTreeBillboardTexture(detail = 0) {
   // and source resolution decrease, which makes the LOD transitions hard to spot.
   const levels = [
     { size: 512, sideBranches: 9, needles: 48, snow: 5 },
-    { size: 448, sideBranches: 8, needles: 40, snow: 4 },
-    { size: 384, sideBranches: 6, needles: 28, snow: 3 },
-    { size: 320, sideBranches: 4, needles: 18, snow: 2 }
+    { size: 384, sideBranches: 6, needles: 24, snow: 3 },
+    { size: 192, sideBranches: 2, needles: 7, snow: 1 },
+    { size: 96, sideBranches: 0, needles: 0, snow: 0 }
   ];
   const quality = levels[Math.max(0, Math.min(levels.length - 1, detail | 0))];
   const canvas = document.createElement('canvas');
@@ -81,7 +81,8 @@ export function makeTreeBillboardTexture(detail = 0) {
   ctx.closePath();
   ctx.fill();
 
-  // Keep all 18 broad boughs in every LOD so the tree outline never changes.
+  // Keep the main bough silhouette consistent; distant LODs remove fine detail and use
+  // much smaller textures, so transitions are gradual without wasting fill-rate.
   for (let i = 0; i < 18; i++) {
     const t = i / 17;
     const y = 22 + i * 26;
