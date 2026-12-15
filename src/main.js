@@ -64,6 +64,14 @@ hudEls.detailsButton.addEventListener('click', () => {
   hudEls.detailsButton.setAttribute('aria-expanded', String(open));
   hudEls.detailsButton.textContent = open ? 'Hide details −' : 'Extra details +';
 });
+const liftSpeedButtons = [...document.querySelectorAll('#lift-speed [data-speed]')];
+for (const button of liftSpeedButtons) {
+  button.addEventListener('click', () => {
+    const mode = button.dataset.speed;
+    if (!lifts.setSpeedMode(mode)) return;
+    for (const b of liftSpeedButtons) b.setAttribute('aria-pressed', String(b === button));
+  });
+}
 let msg = '', fps = 0, fpsFrames = 0, fpsSince = performance.now();
 navigator.storage?.persist?.(); // ask the browser not to evict baked terrain
 // Drop a terrain pack file (from the bake tool's Download) onto the page to restore baked lidar.
