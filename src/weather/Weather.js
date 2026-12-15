@@ -75,8 +75,8 @@ export class Weather {
     const hor = new THREE.Vector3(lerp(0.03, 0.55, day) + 0.35 * warm * day, lerp(0.04, 0.68, day) + 0.08 * warm * day, lerp(0.07, 0.84, day) - 0.15 * warm * day).lerp(gray, cover * 0.85);
     u.uSkyZenith.value.copy(zen); u.uSkyHorizon.value.copy(hor); u.uAmbient.value.copy(hor).multiplyScalar(0.55 + 0.1 * day); u.uSunDir.value.set(...sun.dir);
     u.uSunColor.value.set(lerp(1, 1.0, 1 - warm), lerp(0.55, 0.93, 1 - warm), lerp(0.3, 0.82, 1 - warm)).multiplyScalar(1.3 * smooth(-1, 8, sun.elev) * (1 - 0.55 * cover));
-    // Use the same weather radiance as the cloud shader, mapped onto Three.js scene lights.
-    // Keep directional and sky illumination on the standard material; no cloud-shadow sampling.
+    // Use the same weather radiance as the cloud shader for scene lighting.
+    // Terrain separately samples the shared 3D field along this sun direction for cloud shadows.
     const sunRgb = u.uSunColor.value, sunPeak = Math.max(sunRgb.x, sunRgb.y, sunRgb.z, 1e-5);
     if (this.sun) {
       this.sun.position.set(...sun.dir.map(v => v * 1000));
