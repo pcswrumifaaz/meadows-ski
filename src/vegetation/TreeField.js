@@ -25,9 +25,9 @@ const cellKey = (x,z) => `${Math.floor(x/CH)}_${Math.floor(z/CH)}`;
 function runWidth(run) {
  const d=String(run?.difficulty??'').toLowerCase().replace(/[ -]+/g,'_');
  const labels=`${run?.name??''} ${run?.ref??''} ${run?.difficulty??''}`.toLowerCase();
- if(d==='expert'||d.includes('double_black')||/double[\\s_-]*black/.test(labels)) return 0;
- if(/black|advanced|difficult/.test(d)||/\\bblack\\b/.test(labels)) return 45*FT;
- if(/easy|beginner|novice|intermediate|moderate|green|blue/.test(d)||/\\b(green|blue)\\b/.test(labels)) return 70*FT;
+ if(d==='expert'||d.includes('double_black')||/double[\s_-]*black/.test(labels)) return 0;
+ if(/black|advanced|difficult/.test(d)||/\bblack\b/.test(labels)) return 45*FT;
+ if(/easy|beginner|novice|intermediate|moderate|green|blue/.test(d)||/\b(green|blue)\b/.test(labels)) return 70*FT;
  return 60*FT;
 }
 /** Tree size from detected crown radius and ground elevation. */
