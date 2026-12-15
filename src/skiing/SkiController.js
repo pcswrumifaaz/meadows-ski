@@ -318,11 +318,17 @@ export class SkiController {
       arm.hand.rotation.x = damp(arm.hand.rotation.x, 0.08, 8, dt);
       arm.pole.rotation.x = damp(arm.pole.rotation.x, 0.10, 8, dt);
     }
-    for (const ski of this.skiRigs) {
+    for (let i = 0; i < this.skiRigs.length; i++) {
+      const ski = this.skiRigs[i];
+      const side = i === 0 ? -1 : 1;
       ski.rotation.x = damp(ski.rotation.x, seated ? -Math.PI / 2 : 0, 8, dt);
       ski.rotation.y = damp(ski.rotation.y, 0, 8, dt);
       ski.rotation.z = damp(ski.rotation.z, 0, 8, dt);
+      ski.position.x = damp(ski.position.x, side * 0.19, 8, dt);
+      ski.position.z = damp(ski.position.z, 0, 8, dt);
     }
+    this.skid = 0;
+    this.hockeyStopActive = false;
     this.skier.position.y = 0;
   }
 
