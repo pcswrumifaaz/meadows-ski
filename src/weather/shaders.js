@@ -95,11 +95,15 @@ void main() {
         float cloudDetail = clamp(0.90 + (broad3D - 0.5) * 0.22 + (fine3D - 0.5) * 0.10, 0.78, 1.08);
         // Keep precipitation attenuation and views from outside cloud unchanged.
         float ext = (0.1875 * lwc * cloudDetail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
-        vec2 fl = fieldAt(p + uSunDir * 220.0);
-        float od = 0.1875 * fl.r * 2.55 * 220.0 * 2.0;
+        // Approximate deeper self-shadowing along the sun ray: bright exposed tops,
+        // shaded interiors and darker undersides give the cloud billows readable volume.
+        vec2 shadowNear = fieldAt(p + uSunDir * 360.0);
+        vec2 shadowFar = fieldAt(p + uSunDir * 900.0);
+        float od = 0.1875 * 2.55 * (shadowNear.r * 360.0 + shadowFar.r * 900.0 * 0.72);
+        float sunlight = exp(-od * 0.42);
         float cosT = dot(rd, uSunDir);
         float phase = mix(hg(cosT, 0.55), hg(cosT, -0.25), 0.35) * 12.566;
-        vec3 lit = uAmbient + uSunColor * exp(-od * 0.5) * phase;
+        vec3 lit = uAmbient * 0.78 + uSunColor * sunlight * phase;
         float a = 1.0 - exp(-ext * dt);
         col += T * a * lit;
         T *= 1.0 - a;
