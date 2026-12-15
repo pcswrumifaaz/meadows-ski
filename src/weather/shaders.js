@@ -67,6 +67,14 @@ void main() {
   vec2 tb = rayBox(uCamPos, rd, uBoxMin, uBoxMin + uBoxSize);
   float t0 = max(tb.x, 0.0), t1 = min(tb.y, tScene);
   float T = 1.0; vec3 col = vec3(0.0);
+  // Determine cloud interior once per pixel, not once per raymarch sample.
+  vec3 cameraFieldUv = (uCamPos - uShift - uBoxMin) / uBoxSize;
+  float cameraInField = step(0.0, cameraFieldUv.x) * step(cameraFieldUv.x, 1.0)
+                      * step(0.0, cameraFieldUv.y) * step(cameraFieldUv.y, 1.0)
+                      * step(0.0, cameraFieldUv.z) * step(cameraFieldUv.z, 1.0);
+  float cameraLwc = fieldAt(uCamPos).r * 2.55 * cameraInField;
+  float cameraInsideCloud = smoothstep(0.02, 0.12, cameraLwc);
+  float cloudExtinction = mix(1.0, 1.0 / 6.0, cameraInsideCloud);
   if (t1 > t0) {
     float dt0 = clamp(t0 * 0.1, 2.0, 220.0);
     float t = t0 + hash12(gl_FragCoord.xy + fract(uTime) * 17.0) * dt0;
@@ -80,11 +88,7 @@ void main() {
         float n1 = texture(tNoise, p * 0.0042 + uWind).r;
         float n2 = texture(tNoise, p * 0.019 + uWind * 4.5238).r;
         float detail = clamp(0.25 + 1.5 * (0.65 * n1 + 0.35 * n2), 0.0, 1.7);
-        // Once the camera is inside cloud, reduce only cloud extinction by 6x.
-        // Keep precipitation attenuation and views from outside the cloud unchanged.
-        float cameraLwc = fieldAt(uCamPos).r * 2.55;
-        float cameraInsideCloud = smoothstep(0.02, 0.12, cameraLwc);
-        float cloudExtinction = mix(1.0, 1.0 / 6.0, cameraInsideCloud);
+        // Keep precipitation attenuation and views from outside cloud unchanged.
         float ext = (0.1875 * lwc * detail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
         vec2 fl = fieldAt(p + uSunDir * 220.0);
         float od = 0.1875 * fl.r * 2.55 * 220.0 * 2.0;
