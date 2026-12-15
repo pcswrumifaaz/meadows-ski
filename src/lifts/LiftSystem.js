@@ -152,7 +152,7 @@ export class LiftSystem {
     this.speedMode = 'normal'; this.speedMultiplier = 1;
   }
 
-  setSpeedMode(mode) { const p = { slow:0.65, normal:1, fast:1.25, express:1.5 }; if (!(mode in p)) return false; this.speedMode=mode; this.speedMultiplier=p[mode]; return true; }
+  setSpeedMode(mode) { const p = { '1x':1, '2x':2, '4x':4, '8x':8 }; if (!(mode in p)) return false; this.speedMode=mode; this.speedMultiplier=p[mode]; return true; }
 
   setData(data) {
     for (const it of this.items) if (it.obj) this._free(it);
