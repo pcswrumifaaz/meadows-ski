@@ -88,42 +88,48 @@ export class FieldBuilder {
       const i = J.col % nx, k = (J.col / nx) | 0, x = J.bx + (i + 0.5) * dx, z = J.bz + (k + 0.5) * dz;
       const gx = ((hs[Math.min(nx - 1, i + 1) + nx * k] - hs[Math.max(0, i - 1) + nx * k]) / (dx * (i === 0 || i === nx - 1 ? 1 : 2))), gz = ((hs[i + nx * Math.min(nz - 1, k + 1)] - hs[i + nx * Math.max(0, k - 1)]) / (dz * (k === 0 || k === nz - 1 ? 1 : 2)));
       const w = vx * gx + vz * gz, lift = clamp(w * 700, -500, 900);              // terrain-forced ascent (m/s) and the cloud lift it implies (m)
-      // Localized cloud cells: a tighter, coherent horizontal field creates a few substantial
-      // cloud masses instead of filling the whole map with noisy fragments. Storms widen them
-      // slightly, but never turn the entire field into one continuous blanket.
-      const px = (x + J.driftX) * 0.00020, pz = (z + J.driftZ) * 0.00020;
-      const n2 = 0.88 * noise2(px, pz, 3) + 0.12 * noise2(px * 1.55, pz * 1.55, 10);
-      const nF = fbm2(px * 1.25 + 11, pz * 1.25 - 5, 9);
-      const m = smooth(0.62 - 0.08 * cover, 0.78 - 0.08 * cover, n2), base = zB - 0.7 * lift, top = zT + 0.35 * lift, depth = Math.max(1, top - base);
-      const fogMask = smooth(0.52, 0.74, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
-      // Fade cloud density near the finite simulation-volume walls, so the box edge never
-      // appears as a flat, vertical cloud face when the camera looks toward the horizon.
+      // Separate cloud masses, with broad coverage cells and smaller irregular edges.
+      // This gives fronts a recognizable footprint instead of one unbroken map-wide sheet.
+      const cloudX = x + J.driftX, cloudZ = z + J.driftZ;
+      const px = cloudX * 0.00022, pz = cloudZ * 0.00022;
+      const patchNoise = 0.62 * noise2(px, pz, J.seed + 3)
+                       + 0.38 * noise2(px * 2.15 + 7, pz * 2.15 - 4, J.seed + 10);
+      const edgeNoise = fbm2(px * 1.35 + 11, pz * 1.35 - 5, J.seed + 19);
+      const cloudMask = smooth(0.44 + (1 - cover) * 0.16, 0.69 + (1 - cover) * 0.12, patchNoise);
+      const base = zB - 0.7 * lift;
+      const baseShape = 0.7 * noise2(cloudX * 0.00016, cloudZ * 0.00016, J.seed + 81)
+                      + 0.3 * noise2(cloudX * 0.00039, cloudZ * 0.00039, J.seed + 82);
+      const topShape = 0.62 * noise2(cloudX * 0.00022, cloudZ * 0.00022, J.seed + 93)
+                     + 0.38 * noise2(cloudX * 0.00053, cloudZ * 0.00053, J.seed + 94);
+      const tower = smooth(0.46, 0.76, topShape);
+      // Cumulus bases stay comparatively level; convection builds much taller rounded tops.
+      const cloudBase = base + (baseShape - 0.5) * 150;
+      const cloudTop = Math.min(4900, zT + (topShape - 0.5) * 420 + Math.pow(tower, 1.35) * 1550);
+      const fogMask = smooth(0.52, 0.74, edgeNoise);
+      const m = cloudMask;
+      const Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, patchNoise) : 1) : 0;
+      // Fade density near the finite field boundary instead of exposing a hard volume wall.
       const edgeDistance = Math.min(x - J.bx, J.bx + GRID.sx - x, z - J.bz, J.bz + GRID.sz - z);
       const volumeFade = smooth(0, 2800, edgeDistance);
-      const cloudX = x + J.driftX, cloudZ = z + J.driftZ;
-      const baseShape = valueNoise3(cloudX / 7200, 0, cloudZ / 7200, J.seed + 81);
-      const topShape = valueNoise3(cloudX / 5100, 0, cloudZ / 5100, J.seed + 93);
+      const warpX = (noise2(cloudX * 0.00031, cloudZ * 0.00031, J.seed + 31) - 0.5) * 1250;
+      const warpZ = (noise2(cloudX * 0.00031 + 13, cloudZ * 0.00031 - 9, J.seed + 32) - 0.5) * 1250;
+      const sx = cloudX + warpX, sz = cloudZ + warpZ;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
-        if (cloudy) {
-          // True 3D cloud occupancy is built per voxel, not extruded from a 2D coverage mask.
-          // Domain warping breaks up the envelope into rounded, connected cumulus billows.
+        if (cloudy && cloudMask > 0) {
+          // Two 3D scales create connected cauliflower lobes. Smaller vertical scales than
+          // horizontal scales produce rising towers and scalloped tops, not pancake layers.
           const yWorld = L.z;
-          const warpX = (valueNoise3(cloudX / 8500, yWorld / 4300, cloudZ / 8500, J.seed + 31) - 0.5) * 2600;
-          const warpY = (valueNoise3(cloudX / 8500, yWorld / 4300, cloudZ / 8500, J.seed + 47) - 0.5) * 1050;
-          const warpZ = (valueNoise3(cloudX / 8500, yWorld / 4300, cloudZ / 8500, J.seed + 59) - 0.5) * 2600;
-          const sx = cloudX + warpX, sy = yWorld + warpY, sz = cloudZ + warpZ;
-          const broad = valueNoise3(sx / 5600, sy / 2700, sz / 5600, J.seed + 7);
-          const medium = valueNoise3(sx / 2700, sy / 1350, sz / 2700, J.seed + 17);
-          const fine = valueNoise3(sx / 1350, sy / 680, sz / 1350, J.seed + 29);
-          const structure = 0.64 * broad + 0.27 * medium + 0.09 * fine;
-          const threshold = 0.60 - 0.15 * cover;
-          const occupancy = smooth(threshold, threshold + 0.16, structure);
-          const cloudBase = base + (baseShape - 0.5) * 420;
-          const cloudTop = top + (topShape - 0.5) * 1050;
-          const lowerEdge = smooth(cloudBase, cloudBase + 300, yWorld);
-          const upperEdge = smooth(cloudTop, cloudTop - 560, yWorld);
-          lwc = 0.88 * occupancy * lowerEdge * upperEdge * volumeFade;
+          const broad = valueNoise3(sx / 3900, yWorld / 1250, sz / 3900, J.seed + 7);
+          const medium = valueNoise3(sx / 1850, yWorld / 620, sz / 1850, J.seed + 17);
+          const structure = 0.70 * broad + 0.30 * medium;
+          const occupancy = smooth(0.445, 0.655, structure);
+          const lowerEdge = smooth(cloudBase, cloudBase + 190, yWorld);
+          const upperEdge = smooth(cloudTop, cloudTop - 650, yWorld);
+          // Mild density bulges strengthen the rounded tops while retaining a flatter cloud base.
+          const height01 = clamp((yWorld - cloudBase) / Math.max(1, cloudTop - cloudBase), 0, 1);
+          const convectiveProfile = 0.78 + 0.30 * smooth(0.18, 0.88, height01);
+          lwc = 1.02 * occupancy * cloudMask * lowerEdge * upperEdge * convectiveProfile * volumeFade;
         }
         if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
