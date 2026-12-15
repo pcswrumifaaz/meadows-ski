@@ -108,19 +108,63 @@ const makeTerrainMaterial = (tint = 0xffffff) => {
     clearcoatRoughness: 1
   });
 
-  // Keep the stronger snow lighting local to terrain: boost only direct sunlight,
-  // while reducing indirect fill so terrain shadows stay visibly dark.
+  // Terrain reuses the cloud renderer's weather field and radiance uniforms.
+  // Cloud optical depth along the sun ray attenuates direct terrain light (Beer-Lambert),
+  // producing moving cloud shadows without changing the sky or other scene materials.
+  material.userData.cloudLighting = null;
   material.onBeforeCompile = shader => {
+    const cloud = material.userData.cloudLighting;
+    shader.uniforms.tTerrainCloudField = cloud.tField;
+    shader.uniforms.uTerrainCloudBoxMin = cloud.uBoxMin;
+    shader.uniforms.uTerrainCloudBoxSize = cloud.uBoxSize;
+    shader.uniforms.uTerrainCloudShift = cloud.uShift;
+    shader.uniforms.uTerrainSunDir = cloud.uSunDir;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vTerrainWorldPosition;`
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vTerrainWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+      uniform sampler3D tTerrainCloudField;
+      uniform vec3 uTerrainCloudBoxMin;
+      uniform vec3 uTerrainCloudBoxSize;
+      uniform vec3 uTerrainCloudShift;
+      uniform vec3 uTerrainSunDir;
+      varying vec3 vTerrainWorldPosition;`
+    );
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-      reflectedLight.directDiffuse *= 2.5;
-      reflectedLight.directSpecular *= 1.25;
+      `float terrainCloudOpticalDepth = 0.0;
+      for (int i = 0; i < 6; i++) {
+        float rayDistance = 350.0 + float(i) * 450.0;
+        vec3 cloudSampleWorld = vTerrainWorldPosition + uTerrainSunDir * rayDistance;
+        vec3 cloudUv = (cloudSampleWorld - uTerrainCloudShift - uTerrainCloudBoxMin) / uTerrainCloudBoxSize;
+        float insideCloudField =
+          step(0.0, cloudUv.x) * step(cloudUv.x, 1.0) *
+          step(0.0, cloudUv.y) * step(cloudUv.y, 1.0) *
+          step(0.0, cloudUv.z) * step(cloudUv.z, 1.0);
+        float cloudWater = texture(tTerrainCloudField, clamp(cloudUv, 0.0, 1.0)).r * 2.55;
+        terrainCloudOpticalDepth += cloudWater * 0.1875 * 450.0 * insideCloudField;
+      }
+      float terrainSunTransmittance = exp(-terrainCloudOpticalDepth);
+      float terrainCloudLight = mix(0.12, 1.0, terrainSunTransmittance);
+      #include <lights_fragment_end>
+      reflectedLight.directDiffuse *= 2.5 * terrainCloudLight;
+      reflectedLight.directSpecular *= 1.25 * terrainCloudLight;
       reflectedLight.indirectDiffuse *= 0.32;
       reflectedLight.indirectSpecular *= 0.55;`
     );
   };
-  material.customProgramCacheKey = () => 'terrain-sun-contrast-v1';
+  material.customProgramCacheKey = () => 'terrain-cloud-shadow-lighting-v2';
   return material;
 };
 
@@ -132,6 +176,10 @@ export class Terrain {
     this.keep = new Set(); this.okMs = []; this.errors = 0; this.lastError = ''; this.onTileLoaded = null;
   }
 
+  setCloudLighting(weatherUniforms) {
+    this.mat.userData.cloudLighting = weatherUniforms;
+    this.mat.needsUpdate = true;
+  }
 
   _wanted(cx, cz, mult) {
     const out = [];
