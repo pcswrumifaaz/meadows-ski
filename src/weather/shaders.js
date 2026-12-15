@@ -85,9 +85,15 @@ void main() {
       vec2 f = fieldAt(p);
       float lwc = f.r * 2.55, S = f.g * 8.5;
       if (lwc > 0.004 || S > 0.01) {
-        float n1 = texture(tNoise, p * 0.0042 + uWind).r;
-        float n2 = texture(tNoise, p * 0.019 + uWind * 4.5238).r;
-        float detail = clamp(0.25 + 1.5 * (0.65 * n1 + 0.35 * n2), 0.0, 1.7);
+        // 3D FBM is sampled anisotropically: cloud billows span farther horizontally,
+        // while the finer octave changes rapidly with altitude to create real vertical structure.
+        vec3 broadCoord = p * vec3(0.00062, 0.0019, 0.00062) + uWind * 0.1476;
+        vec3 fineCoord = p * vec3(0.0021, 0.0078, 0.0021) + uWind * 0.5;
+        float broad3D = texture(tNoise, broadCoord).r;
+        float fine3D = texture(tNoise, fineCoord).r;
+        float cloudShape3D = 0.58 * broad3D + 0.42 * fine3D;
+        float verticalDetail = smoothstep(0.20, 0.80, cloudShape3D);
+        float detail = clamp(0.18 + 1.55 * verticalDetail, 0.08, 1.65);
         // Keep precipitation attenuation and views from outside cloud unchanged.
         float ext = (0.1875 * lwc * detail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
         vec2 fl = fieldAt(p + uSunDir * 220.0);
