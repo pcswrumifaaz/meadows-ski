@@ -44,100 +44,159 @@ export function makeConifer(detail) {
 // Generated locally so the forest does not depend on a remote image request.
 export function makeTreeBillboardTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 192;
-  canvas.height = 384;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to create tree billboard texture');
 
-  const cx = 96;
-  // Main irregular evergreen silhouette.
-  const foliage = ctx.createLinearGradient(28, 0, 164, 0);
-  foliage.addColorStop(0, '#173d2a');
-  foliage.addColorStop(0.34, '#286044');
-  foliage.addColorStop(0.68, '#39754a');
-  foliage.addColorStop(1, '#173d2a');
-  const edge = [];
-  for (let i = 0; i <= 42; i++) {
-    const y = 12 + i * 8.35;
-    const t = i / 42;
-    const radius = 5 + 82 * Math.pow(t, 0.88);
-    const jag = (Math.sin(i * 2.37) * 3.2 + Math.sin(i * 0.91) * 2.1) * (0.25 + t);
-    edge.push([cx + radius + jag, y]);
-  }
+  let seed = 90417;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const cx = 256;
+
+  // Trunk first so the lower stem shows naturally through gaps in the branches.
+  const trunk = ctx.createLinearGradient(246, 0, 266, 0);
+  trunk.addColorStop(0, '#392d22');
+  trunk.addColorStop(0.5, '#76563a');
+  trunk.addColorStop(1, '#2b251f');
+  ctx.fillStyle = trunk;
   ctx.beginPath();
-  ctx.moveTo(cx, 8);
-  for (const p of edge) ctx.lineTo(p[0], p[1]);
-  for (let i = edge.length - 1; i >= 0; i--) ctx.lineTo(2 * cx - edge[i][0], edge[i][1]);
+  ctx.moveTo(248, 505);
+  ctx.lineTo(251, 78);
+  ctx.lineTo(261, 78);
+  ctx.lineTo(266, 505);
   ctx.closePath();
-  ctx.fillStyle = foliage;
   ctx.fill();
 
-  // Individual overlapping boughs give the silhouette a less geometric outline.
-  for (let i = 0; i < 11; i++) {
-    const t = i / 11;
-    const y = 30 + i * 29;
-    const w = 10 + t * 69;
-    const h = 34 + t * 9;
-    const shade = i % 2 ? '#28583a' : '#326b43';
-    ctx.fillStyle = shade;
+  // Layered boughs form an uneven fir silhouette with darker interior depth.
+  for (let i = 0; i < 18; i++) {
+    const t = i / 17;
+    const y = 22 + i * 26;
+    const spread = 7 + 224 * Math.pow(t, 0.9);
+    const depth = 30 + 7 * t;
+    const shade = random();
+    const foliage = ctx.createLinearGradient(cx - spread, y - 15, cx + spread, y + depth);
+    foliage.addColorStop(0, shade < 0.5 ? '#112f22' : '#173a29');
+    foliage.addColorStop(0.30, '#2d6040');
+    foliage.addColorStop(0.58, shade < 0.5 ? '#315d3d' : '#3b7048');
+    foliage.addColorStop(1, '#10291e');
+
+    ctx.beginPath();
+    ctx.moveTo(cx, y - 20);
+    ctx.lineTo(cx - spread * 0.20, y - 4);
+    ctx.lineTo(cx - spread * 0.58, y + 2);
+    ctx.lineTo(cx - spread, y + 17 + random() * 3);
+    ctx.lineTo(cx - spread * 0.76, y + 16);
+    ctx.lineTo(cx - spread * 0.88, y + 29);
+    ctx.lineTo(cx - spread * 0.43, y + 25);
+    ctx.lineTo(cx, y + depth);
+    ctx.lineTo(cx + spread * 0.43, y + 25);
+    ctx.lineTo(cx + spread * 0.88, y + 29);
+    ctx.lineTo(cx + spread * 0.76, y + 16);
+    ctx.lineTo(cx + spread, y + 17 + random() * 3);
+    ctx.lineTo(cx + spread * 0.58, y + 2);
+    ctx.lineTo(cx + spread * 0.20, y - 4);
+    ctx.closePath();
+    ctx.fillStyle = foliage;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(5, 22, 14, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Small side boughs add branching depth instead of broad, flat triangular tiers.
     for (const side of [-1, 1]) {
+      for (let branch = 0; branch < 9; branch++) {
+        const u = 0.16 + branch * 0.085 + random() * 0.025;
+        const x = cx + side * spread * u;
+        const by = y + 2 + random() * 18;
+        const len = 5 + spread * (0.035 + random() * 0.04);
+        ctx.beginPath();
+        ctx.moveTo(x, by);
+        ctx.lineTo(x + side * len, by - 2 - random() * 5);
+        ctx.lineTo(x + side * len * 0.68, by + 2 + random() * 3);
+        ctx.strokeStyle = random() < 0.5 ? 'rgba(77, 125, 79, 0.9)' : 'rgba(9, 34, 23, 0.88)';
+        ctx.lineWidth = 1.4 + random() * 2.2;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+    }
+
+    // Fine needle sprays and small gaps break up the repeated outline.
+    for (let j = 0; j < 48; j++) {
+      const side = random() < 0.5 ? -1 : 1;
+      const along = 0.12 + random() * 0.80;
+      const x = cx + side * spread * along;
+      const yy = y + 2 + random() * 23;
+      const len = 3 + random() * (5 + spread * 0.045);
       ctx.beginPath();
-      ctx.moveTo(cx, y - 8);
-      ctx.lineTo(cx + side * w * 0.38, y + h * 0.34);
-      ctx.lineTo(cx + side * w, y + h * 0.72);
-      ctx.lineTo(cx + side * w * 0.70, y + h * 0.76);
-      ctx.lineTo(cx + side * w * 0.42, y + h * 0.64);
-      ctx.lineTo(cx, y + h);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(x, yy);
+      ctx.lineTo(x + side * len, yy - 2 - random() * 5);
+      ctx.strokeStyle = random() < 0.5 ? 'rgba(91, 139, 86, 0.78)' : 'rgba(12, 37, 25, 0.82)';
+      ctx.lineWidth = 0.8 + random() * 1.7;
+      ctx.stroke();
+    }
+
+    // Restrained snow flecks sit on upper-facing branches, not as a solid white cap.
+    if (i > 2) {
+      for (let j = 0; j < 5; j++) {
+        const side = random() < 0.5 ? -1 : 1;
+        const along = 0.18 + random() * 0.65;
+        const x = cx + side * spread * along;
+        const yy = y + random() * 8;
+        ctx.beginPath();
+        ctx.moveTo(x, yy);
+        ctx.lineTo(x + side * (4 + random() * 13), yy - 1.5 - random() * 2.5);
+        ctx.strokeStyle = 'rgba(207, 222, 218, 0.66)';
+        ctx.lineWidth = 1.2 + random() * 1.5;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
     }
   }
-
-  // Fine branch highlights and restrained snow on upper-facing boughs.
-  for (let i = 0; i < 17; i++) {
-    const t = i / 17;
-    const y = 29 + i * 19;
-    const w = 7 + t * 70;
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 2.2 + t * 1.3;
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(207,226,220,0.68)' : 'rgba(100,151,103,0.52)';
-    ctx.beginPath();
-    ctx.moveTo(cx, y);
-    ctx.lineTo(cx - w * 0.48, y + 9 + t * 3);
-    ctx.moveTo(cx, y);
-    ctx.lineTo(cx + w * 0.48, y + 9 + t * 3);
-    ctx.stroke();
-  }
-
-  // Brown trunk remains visible through the lower branches.
-  ctx.fillStyle = '#594331';
-  ctx.fillRect(cx - 4, 294, 8, 78);
-  ctx.fillStyle = 'rgba(196,219,218,0.72)';
-  ctx.fillRect(cx - 4, 294, 2, 62);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.needsUpdate = true;
   return texture;
 }
 
 // Two crossed vertical quads keep the far forest readable from changing camera angles.
 export function makeTreeBillboardGeometry() {
-  const positions = [
-    -0.5, 0, 0,   0.5, 0, 0,   0.5, 1, 0,  -0.5, 1, 0,
-     0, 0,-0.5,     0, 0, 0.5,   0, 1, 0.5,   0, 1,-0.5
-  ];
-  const uvs = [
-    0, 0, 1, 0, 1, 1, 0, 1,
-    0, 0, 1, 0, 1, 1, 0, 1
-  ];
-  const colors = new Array(8).fill(1).flatMap(v => [v, v, v]);
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const indices = [];
+  const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+
+  // Three crossed cards avoid the thin, flat look of a single billboard at oblique angles.
+  for (const angle of angles) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const base = positions.length / 3;
+    const corners = [
+      [-0.5, 0, 0, 0, 0],
+      [ 0.5, 0, 0, 1, 0],
+      [ 0.5, 1, 0, 1, 1],
+      [-0.5, 1, 0, 0, 1]
+    ];
+    for (const [x, y, z, u, v] of corners) {
+      positions.push(x * c + z * s, y, -x * s + z * c);
+      uvs.push(u, v);
+      colors.push(1, 1, 1);
+    }
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
