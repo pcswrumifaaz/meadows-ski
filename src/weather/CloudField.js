@@ -97,14 +97,36 @@ export class FieldBuilder {
       const edgeNoise = fbm2(px * 1.35 + 11, pz * 1.35 - 5, J.seed + 19);
       const cloudMask = smooth(0.44 + (1 - cover) * 0.16, 0.69 + (1 - cover) * 0.12, patchNoise);
       const base = zB - 0.7 * lift;
+      const depth = Math.max(900, zT - base);
       const baseShape = 0.7 * noise2(cloudX * 0.00016, cloudZ * 0.00016, J.seed + 81)
                       + 0.3 * noise2(cloudX * 0.00039, cloudZ * 0.00039, J.seed + 82);
       const topShape = 0.62 * noise2(cloudX * 0.00022, cloudZ * 0.00022, J.seed + 93)
                      + 0.38 * noise2(cloudX * 0.00053, cloudZ * 0.00053, J.seed + 94);
-      const tower = smooth(0.46, 0.76, topShape);
-      // Cumulus bases stay comparatively level; convection builds much taller rounded tops.
-      const cloudBase = base + (baseShape - 0.5) * 150;
-      const cloudTop = Math.min(4900, zT + (topShape - 0.5) * 420 + Math.pow(tower, 1.35) * 1550);
+
+      // Seeded overlapping puff cells create individual rising cloud turrets. The broad
+      // coverage mask joins nearby puffs into one cloud mass while leaving scalloped edges.
+      const cellSize = 4600, cellI = Math.floor(cloudX / cellSize), cellK = Math.floor(cloudZ / cellSize);
+      let lobeStrength = 0, lobeRadius = 3, lobeHeight = 0.5;
+      const cellChance = 0.34 + cover * 0.66;
+      for (let cz = -1; cz <= 1; cz++) for (let cx = -1; cx <= 1; cx++) {
+        const gi = cellI + cx, gk = cellK + cz;
+        const present = hash3(gi, 17, gk, J.seed + 131);
+        if (present > cellChance) continue;
+        const centerX = (gi + 0.20 + hash3(gi, 0, gk, J.seed + 101) * 0.60) * cellSize;
+        const centerZ = (gk + 0.20 + hash3(gi, 1, gk, J.seed + 103) * 0.60) * cellSize;
+        const radiusX = cellSize * (0.48 + hash3(gi, 2, gk, J.seed + 105) * 0.10);
+        const radiusZ = cellSize * (0.48 + hash3(gi, 3, gk, J.seed + 107) * 0.10);
+        const radial = Math.sqrt(((cloudX - centerX) / radiusX) ** 2 + ((cloudZ - centerZ) / radiusZ) ** 2);
+        const influence = smooth(1.30, 0.48, radial);
+        if (influence > lobeStrength) {
+          lobeStrength = influence;
+          lobeRadius = radial;
+          lobeHeight = 0.72 + 0.56 * hash3(gi, 4, gk, J.seed + 109);
+        }
+      }
+      // Flatter shared bases; each cell can rise into a taller rounded turret.
+      const cloudBase = base + (baseShape - 0.5) * 110;
+      const cloudTop = Math.min(6100, base + depth * (0.46 + 0.61 * lobeStrength * lobeHeight) + (topShape - 0.5) * 240);
       const fogMask = smooth(0.52, 0.74, edgeNoise);
       const m = cloudMask;
       const Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, patchNoise) : 1) : 0;
@@ -127,16 +149,21 @@ export class FieldBuilder {
           // Two 3D scales create connected cauliflower lobes. Smaller vertical scales than
           // horizontal scales produce rising towers and scalloped tops, not pancake layers.
           const yWorld = L.z;
-          const broad = valueNoise3(sx / 3900, yWorld / 1250, sz / 3900, J.seed + 7);
-          const medium = valueNoise3(sx / 1850, yWorld / 620, sz / 1850, J.seed + 17);
-          const structure = 0.70 * broad + 0.30 * medium;
-          const occupancy = smooth(0.445, 0.655, structure);
-          const lowerEdge = smooth(cloudBase, cloudBase + 190, yWorld);
-          const upperEdge = smooth(cloudTop, cloudTop - 650, yWorld);
-          // Mild density bulges strengthen the rounded tops while retaining a flatter cloud base.
+          const broad = valueNoise3(sx / 3300, yWorld / 1450, sz / 3300, J.seed + 7);
+          const medium = valueNoise3(sx / 1550, yWorld / 690, sz / 1550, J.seed + 17);
+          const fine = valueNoise3(sx / 720, yWorld / 330, sz / 720, J.seed + 29);
+          const structure = 0.52 * broad + 0.31 * medium + 0.17 * fine;
+          const occupancy = smooth(0.405, 0.655, structure);
+          const lowerEdge = smooth(cloudBase, cloudBase + 180, yWorld);
+          const upperEdge = smooth(cloudTop, cloudTop - 520, yWorld);
           const height01 = clamp((yWorld - cloudBase) / Math.max(1, cloudTop - cloudBase), 0, 1);
-          const convectiveProfile = 0.78 + 0.30 * smooth(0.18, 0.88, height01);
-          lwc = 1.02 * occupancy * cloudMask * lowerEdge * upperEdge * convectiveProfile * volumeFade;
+          // Puffs are broad at the base and taper gently as they rise; fine 3D turbulence
+          // rounds the edges without turning the cloud into noisy static.
+          const taper = 1 - 0.24 * height01;
+          const puff = smooth(1.28, 0.58, lobeRadius / taper);
+          const puffProfile = 0.42 + 0.58 * puff;
+          const convectiveProfile = 0.80 + 0.36 * smooth(0.12, 0.92, height01);
+          lwc = 1.08 * occupancy * cloudMask * puffProfile * lowerEdge * upperEdge * convectiveProfile * volumeFade;
         }
 
         const yWorld = L.z;
