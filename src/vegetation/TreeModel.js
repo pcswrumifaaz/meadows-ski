@@ -5,7 +5,7 @@ import * as THREE from 'three';
 const GREEN = [0.06, 0.17, 0.10], SNOW = [0.80, 0.87, 0.92], BARK = [0.25, 0.17, 0.12];
 
 export function makeConifer(detail) {
-  const tiers = [10, 7, 4, 2][detail], seg = [14, 10, 7, 5][detail], parts = [];
+  const tiers = [16, 7, 4, 2][detail], seg = [18, 10, 7, 5][detail], parts = [];
   for (let t = 0; t < tiers; t++) {
     const f = t / tiers, baseY = 0.10 + 0.70 * f, apexY = t === tiers - 1 ? 1 : Math.min(1, baseY + 0.34 + 0.10 * (1 - f)), r = 0.5 * (1 - 0.80 * f);
     const g = new THREE.ConeGeometry(r, apexY - baseY, seg, 1, true);
