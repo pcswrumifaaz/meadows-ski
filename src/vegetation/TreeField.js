@@ -2,11 +2,11 @@
 // and swaps among four shared geometry LODs; it remains in the scene at every distance.
 import * as THREE from 'three';
 import * as defaultStore from './TreeStore.js';
-import { makeConifer } from './TreeModel.js';
+import { makeConifer, makeTreeBillboardTexture, makeTreeBillboardGeometry } from './TreeModel.js';
 import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
-export const LOD = [{ max: 160 }, { max: 420 }, { max: 1100 }, { max: Infinity }];
+export const LOD = [{ max: 130 }, { max: 330 }, { max: 780 }, { max: Infinity }];
 const BATCH_CHUNKS = 4, BATCH_M = CH * BATCH_CHUNKS;
 const CLUSTERS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
 const LOD_BOUNDS = LOD.slice(0, -1).map(x => x.max);
@@ -40,9 +40,14 @@ export class TreeField {
   constructor(scene, terrain, camera, store = defaultStore) {
     this.terrain = terrain; this.camera = camera; this.store = store;
     this.group = new THREE.Group(); scene.add(this.group);
-    this.geoms = [0, 1, 2, 3].map(makeConifer);
-    // Trees are matte; front-face lighting is enough for the closed conifer geometry.
+    this.geoms = [makeConifer(0), makeConifer(1), makeConifer(2), makeTreeBillboardGeometry()];
+    // Close trees use 3D geometry; distant trees use alpha-tested crossed texture cards.
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
+    this.cardMat = new THREE.MeshLambertMaterial({
+      map: makeTreeBillboardTexture(), vertexColors: true, side: THREE.DoubleSide,
+      alphaTest: 0.28, transparent: false, depthWrite: true
+    });
+    this.materials = [this.mat, this.mat, this.mat, this.cardMat];
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
     this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
     this.clearingBuckets = new Map(); this.clearingRunCount = 0; this.clearingSegmentCount = 0;
@@ -191,7 +196,7 @@ export class TreeField {
     if (!count) { batch.empty = true; batch.n = 0; return true; }
 
     const cx = (batch.bi + 0.5) * BATCH_M, cz = (batch.bj + 0.5) * BATCH_M;
-    const mesh = new THREE.InstancedMesh(this.geoms[3], this.mat, count);
+    const mesh = new THREE.InstancedMesh(this.geoms[3], this.materials[3], count);
     mesh.instanceMatrix.array.set(count === total ? matrices : matrices.subarray(0, count * 16));
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor = new THREE.InstancedBufferAttribute(count === total ? colors : colors.slice(0, count * 3), 3);
@@ -235,7 +240,11 @@ export class TreeField {
       const level = this.terrain.levelAt(cx, cz);
       if (level !== undefined && level < batch.level) refinements.push({ batch, d });
       const lod = this._lodFor(d, batch.lod);
-      if (lod !== batch.lod) { batch.mesh.geometry = this.geoms[lod]; batch.lod = lod; }
+      if (lod !== batch.lod) {
+        batch.mesh.geometry = this.geoms[lod];
+        batch.mesh.material = this.materials[lod];
+        batch.lod = lod;
+      }
     }
 
     // Build nearest batches first, gradually filling in the entire baked forest without a single-frame spike.
