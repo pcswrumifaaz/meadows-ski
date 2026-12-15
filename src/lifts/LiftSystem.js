@@ -122,11 +122,24 @@ function buildChairTemplates() {
 const TEMPLATES = buildChairTemplates();
 for (const g of Object.values(TEMPLATES)) SHARED_GEOMETRIES.add(g);
 
-function segPoint(cum, pts, s) {
+function segPointRaw(cum, pts, s) {
+  const total = cum[cum.length - 1];
+  s = ((s % total) + total) % total;
   let lo = 0, hi = cum.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
   const a = pts[lo], b = pts[hi], len = cum[hi] - cum[lo] || 1, u = (s - cum[lo]) / len;
-  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u, dx: b.x - a.x, dz: b.z - a.z };
+  return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u };
+}
+
+// Smooth the heading over a short distance so cabins do not snap at each cable sample.
+function segPoint(cum, pts, s) {
+  const total = cum[cum.length - 1];
+  const p = segPointRaw(cum, pts, s);
+  const before = segPointRaw(cum, pts, s - 1.6);
+  const after = segPointRaw(cum, pts, s + 1.6);
+  let dx = after.x - before.x, dz = after.z - before.z;
+  const len = Math.hypot(dx, dz) || 1;
+  return { ...p, dx: dx / len, dz: dz / len };
 }
 
 export class LiftSystem {
@@ -467,7 +480,12 @@ export class LiftSystem {
         baseX: nodes[0].x, baseZ: nodes[0].z,
         boardZone: Math.max(22, total / n * 1.7)
       };
-      anim = dt => { phase = (phase + speed * dt) % total; rideData.phase = phase; place(); };
+      anim = dt => {
+        // Advance on every rendered frame; throttling to 30 Hz made chairs visibly step.
+        phase = (phase + speed * Math.min(Math.max(dt, 0), 0.1)) % total;
+        rideData.phase = phase;
+        place();
+      };
     }
 
     let minClear = 1e9;
@@ -524,9 +542,7 @@ export class LiftSystem {
   }
 
   animate(dt) {
-    this.animAccum += dt;
-    if (this.animAccum < 1 / 30) return;
-    const step = this.animAccum; this.animAccum = 0;
+    const step = Math.min(Math.max(dt, 0), 0.1);
     for (const it of this.items) it.anim?.(step);
   }
 
