@@ -28,6 +28,7 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uAmbient;
 uniform float uTime;
 uniform float uDensity;        // global extinction multiplier
+uniform float uCameraInsideCloud; // CPU-sampled camera cloud occupancy
 
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / (4.0 * 3.14159265 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
@@ -65,15 +66,9 @@ void main() {
   vec2 tb = rayBox(uCamPos, rd, uBoxMin, uBoxMin + uBoxSize);
   float t0 = max(tb.x, 0.0), t1 = min(tb.y, tScene);
   float T = 1.0; vec3 col = vec3(0.0);
-  // Determine cloud interior once per pixel, not once per raymarch sample.
-  vec3 cameraFieldUv = (uCamPos - uShift - uBoxMin) / uBoxSize;
-  float cameraInField = step(0.0, cameraFieldUv.x) * step(cameraFieldUv.x, 1.0)
-                      * step(0.0, cameraFieldUv.y) * step(cameraFieldUv.y, 1.0)
-                      * step(0.0, cameraFieldUv.z) * step(cameraFieldUv.z, 1.0);
-  float cameraLwc = fieldAt(uCamPos).r * 2.55 * cameraInField;
-  float cameraInsideCloud = smoothstep(0.02, 0.12, cameraLwc);
-  // Reduce extinction to one-fifteenth while the camera is inside a cloud.
-  float cloudExtinction = mix(1.0, 1.0 / 15.0, cameraInsideCloud);
+  // Camera cloud occupancy is sampled once on the CPU and shared by all pixels.
+  // This avoids an additional 3D texture lookup for every screen pixel.
+  float cloudExtinction = mix(1.0, 1.0 / 15.0, uCameraInsideCloud);
   if (t1 > t0) {
     // View/light phase depends only on this pixel's ray, so calculate it once.
     float cosT = dot(rd, uSunDir);
@@ -93,10 +88,10 @@ void main() {
 
         vec3 lit = uAmbient;
         if (lwc > 0.004) {
-          // Two sunward density samples preserve the cloud's self-shadowing and depth.
-          vec2 shadowNear = fieldAt(p + uSunDir * 360.0);
-          vec2 shadowFar = fieldAt(p + uSunDir * 900.0);
-          float od = 0.1875 * 2.55 * (shadowNear.r * 360.0 + shadowFar.r * 900.0 * 0.72);
+          // One weighted sunward sample approximates the optical depth of the cloud
+          // column while keeping rounded-billow self-shadowing at half the lookup cost.
+          vec2 shadow = fieldAt(p + uSunDir * 720.0);
+          float od = 0.1875 * 2.55 * (lwc * 180.0 + shadow.r * 760.0);
           float sunlight = exp(-od * 0.42);
           lit = uAmbient * 0.78 + uSunColor * sunlight * phase;
         }
