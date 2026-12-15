@@ -43,6 +43,10 @@ export class SkiController {
     this.hockeyStopActive = false;
     this.cameraYawOffset = 0;
     this.cameraPitch = 0.20;
+    this.freecam = false;
+    this.freecamYaw = 0;
+    this.freecamPitch = 0;
+    this.freecamSpeed = 35;
     this.cameraDistance = 9;
     this.pointerId = null;
     this.lastPointer = null;
@@ -57,6 +61,18 @@ export class SkiController {
     this._buildSkier();
 
     this._onKeyDown = e => {
+      if (e.code === 'KeyF' && !e.repeat) {
+        e.preventDefault();
+        this._toggleFreecam();
+        return;
+      }
+      if (this.freecam) {
+        if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+          e.preventDefault();
+          this.keys.add(e.code);
+        }
+        return;
+      }
       if (['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyR','KeyE'].includes(e.code)) e.preventDefault();
       if (e.code === 'Space' && !e.repeat && !this.liftRide) this.jumpQueued = true;
       if (e.code === 'KeyR' && !e.repeat) this.reset();
@@ -82,8 +98,13 @@ export class SkiController {
       const dx = e.clientX - this.lastPointer.x;
       const dy = e.clientY - this.lastPointer.y;
       this.lastPointer = { x: e.clientX, y: e.clientY };
-      this.cameraYawOffset -= dx * 0.0055;
-      this.cameraPitch = clamp(this.cameraPitch + dy * 0.0035, -0.10, 0.72);
+      if (this.freecam) {
+        this.freecamYaw -= dx * 0.0042;
+        this.freecamPitch = clamp(this.freecamPitch - dy * 0.0035, -1.48, 1.48);
+      } else {
+        this.cameraYawOffset -= dx * 0.0055;
+        this.cameraPitch = clamp(this.cameraPitch + dy * 0.0035, -0.10, 0.72);
+      }
     };
     this._onPointerUp = e => {
       if (this.pointerId !== e.pointerId) return;
@@ -117,6 +138,9 @@ export class SkiController {
     this._cameraDesired = new THREE.Vector3();
     this._cameraLook = new THREE.Vector3();
     this._cameraLookInitialized = false;
+    this._freeForward = new THREE.Vector3();
+    this._freeRight = new THREE.Vector3();
+    this._freeLookTarget = new THREE.Vector3();
   }
 
   _buildSkier() {
@@ -257,6 +281,50 @@ export class SkiController {
     }
   }
 
+
+  _toggleFreecam() {
+    if (!this.freecam) {
+      // Capture the exact view direction from the current third-person camera.
+      this.camera.updateMatrixWorld(true);
+      this.camera.getWorldDirection(this._freeForward);
+      this.freecamYaw = Math.atan2(this._freeForward.x, -this._freeForward.z);
+      this.freecamPitch = Math.asin(clamp(this._freeForward.y, -0.999, 0.999));
+      this.freecam = true;
+      this.keys.clear();
+      this.pointerId = null;
+      this.lastPointer = null;
+      this.domElement.style.cursor = 'grab';
+    } else {
+      this.freecam = false;
+      this.keys.clear();
+      this.pointerId = null;
+      this.lastPointer = null;
+      this._cameraLookInitialized = false;
+      this.domElement.style.cursor = 'grab';
+    }
+  }
+
+  _updateFreecam(dt) {
+    const cp = Math.cos(this.freecamPitch);
+    this._freeForward.set(
+      Math.sin(this.freecamYaw) * cp,
+      Math.sin(this.freecamPitch),
+      -Math.cos(this.freecamYaw) * cp
+    ).normalize();
+    this._freeRight.set(Math.cos(this.freecamYaw), 0, Math.sin(this.freecamYaw)).normalize();
+
+    const forwardInput = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const rightInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const inputLength = Math.hypot(forwardInput, rightInput);
+    if (inputLength > 0) {
+      const scale = this.freecamSpeed * dt / Math.max(1, inputLength);
+      this.camera.position.addScaledVector(this._freeForward, forwardInput * scale);
+      this.camera.position.addScaledVector(this._freeRight, rightInput * scale);
+    }
+
+    this._freeLookTarget.copy(this.camera.position).add(this._freeForward);
+    this.camera.lookAt(this._freeLookTarget);
+  }
 
   _interactWithLift() {
     if (this.liftRide) {
@@ -550,6 +618,10 @@ export class SkiController {
 
   update(dt) {
     dt = Math.min(Math.max(dt, 0), 0.08);
+    if (this.freecam) {
+      this._updateFreecam(dt);
+      return;
+    }
     if (!this.ready) return;
     if (this.liftRide) {
       const pose = this.liftSystem?.getRidePose(this.liftRide);
@@ -675,6 +747,7 @@ export class SkiController {
   }
 
   stats() {
+    if (this.freecam) return 'FREE CAMERA · WASD move · drag to look · F to return';
     if (!this.ready) return 'Waiting for spawn terrain';
     if (this.liftRide) {
       const pose = this.liftSystem?.getRidePose(this.liftRide);
