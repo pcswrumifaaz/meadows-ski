@@ -15,6 +15,10 @@
   .hud-kicker{color:rgba(226,240,251,.62);font-size:9px;font-weight:700;letter-spacing:.12em}
   .hud-fps{padding:4px 7px;border:1px solid rgba(255,255,255,.15);border-radius:7px;background:rgba(255,255,255,.09);font-size:11px;font-variant-numeric:tabular-nums;font-weight:750;white-space:nowrap}
   .hud-main{padding:11px 13px 10px}
+  .lift-speed{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:9px;padding:4px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:rgba(255,255,255,.055)}
+  .lift-speed button{min-width:0;border:1px solid transparent;border-radius:7px;padding:6px 3px;background:transparent;color:rgba(239,247,255,.72);font:inherit;font-size:10px;font-weight:700;cursor:pointer}
+  .lift-speed button[aria-pressed="true"]{border-color:rgba(185,226,255,.42);background:rgba(170,215,245,.2);color:#fff}
+  .lift-speed button:focus-visible{outline:2px solid #b9e2ff;outline-offset:2px}
   .hud-weather{font-size:14px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
   .hud-weather-sub{margin-top:4px;color:rgba(229,240,250,.72);font-size:11px;line-height:1.4}
   .hud-ski{display:inline-flex;align-items:center;gap:7px;margin-top:8px;padding:5px 8px;border:1px solid rgba(255,255,255,.15);border-radius:8px;background:rgba(255,255,255,.085);color:#f7fbff;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -48,6 +52,12 @@
       <div id="hud-weather" class="hud-weather">Loading weather…</div>
       <div id="hud-weather-sub" class="hud-weather-sub">Preparing mountain conditions</div>
       <div id="hud-ski" class="hud-ski">0 km/h · Waiting for terrain</div>
+      <div class="lift-speed" id="lift-speed" role="group" aria-label="Lift speed">
+        <button type="button" data-speed="slow" aria-pressed="false">Slow</button>
+        <button type="button" data-speed="normal" aria-pressed="true">Normal</button>
+        <button type="button" data-speed="fast" aria-pressed="false">Fast</button>
+        <button type="button" data-speed="express" aria-pressed="false">Express</button>
+      </div>
     </div>
     <div class="hud-bottom">
       <div id="hud-status" class="hud-status" aria-live="polite">Loading resort…</div>
