@@ -15,14 +15,12 @@ out vec4 outColor;
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
 uniform sampler3D tField;      // R: liquid water (g/m3 / 2.55), G: precipitation (mm/h / 8.5)
-uniform sampler3D tNoise;      // tileable detail noise
 uniform mat4 uProjInv;
 uniform mat4 uViewInv;
 uniform vec3 uCamPos;
 uniform vec3 uBoxMin;
 uniform vec3 uBoxSize;
 uniform vec3 uShift;           // how far the weather pattern has drifted since the field was built (m)
-uniform vec3 uWind;            // detail-noise offset (noise units)
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyZenith;
@@ -77,39 +75,40 @@ void main() {
   // Reduce extinction to one-fifteenth while the camera is inside a cloud.
   float cloudExtinction = mix(1.0, 1.0 / 15.0, cameraInsideCloud);
   if (t1 > t0) {
-    float dt0 = clamp(t0 * 0.1, 2.0, 220.0);
-    float t = t0 + hash12(gl_FragCoord.xy + fract(uTime) * 17.0) * dt0;
+    // View/light phase depends only on this pixel's ray, so calculate it once.
+    float cosT = dot(rd, uSunDir);
+    float phase = mix(hg(cosT, 0.55), hg(cosT, -0.25), 0.35) * 12.566;
+    float t = t0 + hash12(gl_FragCoord.xy + fract(uTime) * 17.0) * 24.0;
     for (int i = 0; i < 64; i++) {
       if (t >= t1 || T < 0.02) break;
-      float dt = clamp(t * 0.1, 2.0, 220.0);
       vec3 p = uCamPos + rd * t;
       vec2 f = fieldAt(p);
       float lwc = f.r * 2.55, S = f.g * 8.5;
       if (lwc > 0.004 || S > 0.01) {
-        // The field already contains true 3D billow geometry. Shader noise only adds
-        // restrained density variation; it must not cut the volume into separate sheets.
-        vec3 broadCoord = p * vec3(0.00015, 0.00015, 0.00015) + uWind * 0.070;
-        vec3 fineCoord = p * vec3(0.00042, 0.00042, 0.00042) + uWind * 0.190;
-        float broad3D = texture(tNoise, broadCoord).r;
-        float fine3D = texture(tNoise, fineCoord).r;
-        float cloudDetail = clamp(0.90 + (broad3D - 0.5) * 0.22 + (fine3D - 0.5) * 0.10, 0.78, 1.08);
-        // Keep precipitation attenuation and views from outside cloud unchanged.
-        float ext = (0.1875 * lwc * cloudDetail * cloudExtinction + 0.0035 * pow(S, 0.9)) * uDensity;
-        // Approximate deeper self-shadowing along the sun ray: bright exposed tops,
-        // shaded interiors and darker undersides give the cloud billows readable volume.
-        vec2 shadowNear = fieldAt(p + uSunDir * 360.0);
-        vec2 shadowFar = fieldAt(p + uSunDir * 900.0);
-        float od = 0.1875 * 2.55 * (shadowNear.r * 360.0 + shadowFar.r * 900.0 * 0.72);
-        float sunlight = exp(-od * 0.42);
-        float cosT = dot(rd, uSunDir);
-        float phase = mix(hg(cosT, 0.55), hg(cosT, -0.25), 0.35) * 12.566;
-        vec3 lit = uAmbient * 0.78 + uSunColor * sunlight * phase;
+        // Fine density is already present in the 3D voxel field. Keep sampling dense
+        // inside clouds, but avoid two extra 3D detail-texture reads per ray step.
+        float dt = clamp(t * 0.055, 24.0, 150.0);
+        float precipExt = S > 0.01 ? 0.0035 * pow(S, 0.9) : 0.0;
+        float ext = (0.1875 * lwc * cloudExtinction + precipExt) * uDensity;
+
+        vec3 lit = uAmbient;
+        if (lwc > 0.004) {
+          // Two sunward density samples preserve the cloud's self-shadowing and depth.
+          vec2 shadowNear = fieldAt(p + uSunDir * 360.0);
+          vec2 shadowFar = fieldAt(p + uSunDir * 900.0);
+          float od = 0.1875 * 2.55 * (shadowNear.r * 360.0 + shadowFar.r * 900.0 * 0.72);
+          float sunlight = exp(-od * 0.42);
+          lit = uAmbient * 0.78 + uSunColor * sunlight * phase;
+        }
         float a = 1.0 - exp(-ext * dt);
         col += T * a * lit;
         T *= 1.0 - a;
         t += dt;
       } else {
-        t += dt * 1.6;
+        // Empty sky needs far fewer samples. The 90 m minimum still resolves the
+        // 100 m vertical voxels; the capped 300 m step avoids skipping small clouds.
+        float emptyStep = clamp(t * 0.12, 90.0, 300.0);
+        t += emptyStep * 1.5;
       }
     }
   }
