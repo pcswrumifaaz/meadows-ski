@@ -99,7 +99,7 @@ export class SkiController {
       const dy = e.clientY - this.lastPointer.y;
       this.lastPointer = { x: e.clientX, y: e.clientY };
       if (this.freecam) {
-        this.freecamYaw -= dx * 0.0042;
+        this.freecamYaw -= dx * 0.0042; // Inverted horizontal look: drag left looks right, drag right looks left.
         this.freecamPitch = clamp(this.freecamPitch - dy * 0.0035, -1.48, 1.48);
       } else {
         this.cameraYawOffset -= dx * 0.0055;
@@ -314,8 +314,8 @@ export class SkiController {
     this._freeRight.set(Math.cos(this.freecamYaw), 0, Math.sin(this.freecamYaw)).normalize();
 
     const forwardInput = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    // Deliberately reversed lateral controls: A strafes right, D strafes left.
-    const rightInput = (this.keys.has('KeyA') ? 1 : 0) - (this.keys.has('KeyD') ? 1 : 0);
+    // Standard lateral movement: A strafes left, D strafes right.
+    const rightInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     const inputLength = Math.hypot(forwardInput, rightInput);
     const fast = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const slow = this.keys.has('ControlLeft') || this.keys.has('ControlRight');
