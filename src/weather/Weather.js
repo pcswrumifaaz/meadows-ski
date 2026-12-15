@@ -48,6 +48,7 @@ export class Weather {
     const i = Math.floor((this.camera.position.x - sh.x - b[0]) / (sx / nx)), j = Math.floor((this.camera.position.y - y0) / (sy / ny)), k = Math.floor((this.camera.position.z - sh.z - b[2]) / (sz / nz));
     let lwc = 0, S = 0; if (i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz) { const idx = (i + nx * (j + ny * k)) * 2; lwc = this.builder.front[idx] / 100; S = this.builder.front[idx + 1] / 30; }
     const Tw = pf.Tw(zc), snow = Tw <= 0.3; this.local = { z: zc, T: pf.T(zc), Td: pf.Td(zc), RH: pf.RH(zc), Tw, wind: w, lwc, S: snow ? S : S / 0.45, snow, visibility: 3.9 / Math.max(1e-6, (0.1875 * lwc / 15) + (S > 0 ? 0.0035 * Math.pow(S, 0.9) : 0)) };
+    this.pass.uniforms.uCameraInsideCloud.value = smooth(0.02, 0.12, lwc);
   }
 
   update(dt) {
