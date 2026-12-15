@@ -25,7 +25,7 @@ const cellKey = (x,z) => `${Math.floor(x/CH)}_${Math.floor(z/CH)}`;
 function runWidth(run) {
  const d=String(run?.difficulty??'').toLowerCase().replace(/[ -]+/g,'_');
  const labels=`${run?.name??''} ${run?.ref??''} ${run?.difficulty??''}`.toLowerCase();
- if(d==='expert'||d.includes('double_black')||/double[\s_-]*black/.test(labels)) return 0;
+ if(d==='expert'||d.includes('double_black')||/double[\s_-]*black/.test(labels)) return -1;
  if(/black|advanced|difficult/.test(d)||/\bblack\b/.test(labels)) return 45*FT;
  if(/easy|beginner|novice|intermediate|moderate|green|blue/.test(d)||/\b(green|blue)\b/.test(labels)) return 70*FT;
  return 60*FT;
@@ -54,13 +54,15 @@ export class TreeField {
     let runCount = 0, segmentCount = 0;
     for (const run of runs) {
       const width = runWidth(run);
-      if (!width || !Array.isArray(run.line) || run.line.length < 2) continue;
-      runCount++;
+      if (width === 0 || !Array.isArray(run.line) || run.line.length < 2) continue;
+      if (width > 0) runCount++;
       for (let i = 0; i < run.line.length - 1; i++) {
         const a = run.line[i], b = run.line[i + 1];
         if (!a || !b || !Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) continue;
         if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) continue;
-        const radius=width*0.5, segment={ax:a[0],az:a[1],bx:b[0],bz:b[1],radius};
+        const protectedRun = width < 0;
+        const radius = protectedRun ? 40 * FT : width * 0.5;
+        const segment={ax:a[0],az:a[1],bx:b[0],bz:b[1],radius,protected:protectedRun};
         const minX=Math.floor((Math.min(a[0],b[0])-radius)/CH), maxX=Math.floor((Math.max(a[0],b[0])+radius)/CH);
         const minZ=Math.floor((Math.min(a[1],b[1])-radius)/CH), maxZ=Math.floor((Math.max(a[1],b[1])+radius)/CH);
         for (let ci = minX; ci <= maxX; ci++) for (let cj = minZ; cj <= maxZ; cj++) {
@@ -99,12 +101,20 @@ export class TreeField {
     const segments = this.clearingBuckets.get(cellKey(x, z));
     if (!segments) return false;
     for (const seg of segments) {
+      if (!seg.protected) continue;
       const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
       const len2 = dx * dx + dz * dz;
       const t = Math.max(0, Math.min(1, ((x - seg.ax) * dx + (z - seg.az) * dz) / len2));
       const px = seg.ax + dx * t, pz = seg.az + dz * t;
       const ex = x - px, ez = z - pz;
-      if (ex * ex + ez * ez <= seg.radius * seg.radius) return true;
+      if (ex * ex + ez * ez <= seg.radius * seg.radius) return false;
+    }
+    for (const seg of segments) {
+      if (seg.protected) continue;
+      const dx = seg.bx - seg.ax, dz = seg.bz - seg.az, len2 = dx*dx + dz*dz;
+      const u = Math.max(0, Math.min(1, ((x-seg.ax)*dx + (z-seg.az)*dz) / len2));
+      const ex=x-(seg.ax+dx*u), ez=z-(seg.az+dz*u);
+      if (ex*ex+ez*ez <= seg.radius*seg.radius) return true;
     }
     return false;
   }
