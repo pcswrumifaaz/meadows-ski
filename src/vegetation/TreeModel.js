@@ -42,12 +42,23 @@ export function makeConifer(detail) {
 
 // A transparent, detailed conifer silhouette used for distant trees.
 // Generated locally so the forest does not depend on a remote image request.
-export function makeTreeBillboardTexture() {
+export function makeTreeBillboardTexture(detail = 0) {
+  // All versions keep the same silhouette, branch layout, and palette. Only micro-detail
+  // and source resolution decrease, which makes the LOD transitions hard to spot.
+  const levels = [
+    { size: 512, sideBranches: 9, needles: 48, snow: 5 },
+    { size: 448, sideBranches: 8, needles: 40, snow: 4 },
+    { size: 384, sideBranches: 6, needles: 28, snow: 3 },
+    { size: 320, sideBranches: 4, needles: 18, snow: 2 }
+  ];
+  const quality = levels[Math.max(0, Math.min(levels.length - 1, detail | 0))];
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = quality.size;
+  canvas.height = quality.size;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to create tree billboard texture');
+  const pixelScale = quality.size / 512;
+  ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
 
   let seed = 90417;
   const random = () => {
@@ -70,7 +81,7 @@ export function makeTreeBillboardTexture() {
   ctx.closePath();
   ctx.fill();
 
-  // Layered boughs form an uneven fir silhouette with darker interior depth.
+  // Keep all 18 broad boughs in every LOD so the tree outline never changes.
   for (let i = 0; i < 18; i++) {
     const t = i / 17;
     const y = 22 + i * 26;
@@ -105,60 +116,77 @@ export function makeTreeBillboardTexture() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Small side boughs add branching depth instead of broad, flat triangular tiers.
+    // Draw fewer fine side branches at each lower-detail level, but consume the same
+    // deterministic random values so all versions keep identical major branch placement.
     for (const side of [-1, 1]) {
       for (let branch = 0; branch < 9; branch++) {
         const u = 0.16 + branch * 0.085 + random() * 0.025;
         const x = cx + side * spread * u;
         const by = y + 2 + random() * 18;
         const len = 5 + spread * (0.035 + random() * 0.04);
-        ctx.beginPath();
-        ctx.moveTo(x, by);
-        ctx.lineTo(x + side * len, by - 2 - random() * 5);
-        ctx.lineTo(x + side * len * 0.68, by + 2 + random() * 3);
-        ctx.strokeStyle = random() < 0.5 ? 'rgba(77, 125, 79, 0.9)' : 'rgba(9, 34, 23, 0.88)';
-        ctx.lineWidth = 1.4 + random() * 2.2;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        const rise = 2 + random() * 5;
+        const drop = 2 + random() * 3;
+        const color = random() < 0.5 ? 'rgba(77, 125, 79, 0.9)' : 'rgba(9, 34, 23, 0.88)';
+        const lineWidth = 1.4 + random() * 2.2;
+        if (branch < quality.sideBranches) {
+          ctx.beginPath();
+          ctx.moveTo(x, by);
+          ctx.lineTo(x + side * len, by - rise);
+          ctx.lineTo(x + side * len * 0.68, by + drop);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
       }
     }
 
-    // Fine needle sprays and small gaps break up the repeated outline.
+    // Fine needles are the first detail removed as the tree gets farther away.
     for (let j = 0; j < 48; j++) {
       const side = random() < 0.5 ? -1 : 1;
       const along = 0.12 + random() * 0.80;
       const x = cx + side * spread * along;
       const yy = y + 2 + random() * 23;
       const len = 3 + random() * (5 + spread * 0.045);
-      ctx.beginPath();
-      ctx.moveTo(x, yy);
-      ctx.lineTo(x + side * len, yy - 2 - random() * 5);
-      ctx.strokeStyle = random() < 0.5 ? 'rgba(91, 139, 86, 0.78)' : 'rgba(12, 37, 25, 0.82)';
-      ctx.lineWidth = 0.8 + random() * 1.7;
-      ctx.stroke();
+      const tip = 2 + random() * 5;
+      const color = random() < 0.5 ? 'rgba(91, 139, 86, 0.78)' : 'rgba(12, 37, 25, 0.82)';
+      const lineWidth = 0.8 + random() * 1.7;
+      if (j < quality.needles) {
+        ctx.beginPath();
+        ctx.moveTo(x, yy);
+        ctx.lineTo(x + side * len, yy - tip);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+      }
     }
 
-    // Restrained snow flecks sit on upper-facing branches, not as a solid white cap.
+    // Snow flecks stay in the same places, but become sparser at distance.
     if (i > 2) {
       for (let j = 0; j < 5; j++) {
         const side = random() < 0.5 ? -1 : 1;
         const along = 0.18 + random() * 0.65;
         const x = cx + side * spread * along;
         const yy = y + random() * 8;
-        ctx.beginPath();
-        ctx.moveTo(x, yy);
-        ctx.lineTo(x + side * (4 + random() * 13), yy - 1.5 - random() * 2.5);
-        ctx.strokeStyle = 'rgba(207, 222, 218, 0.66)';
-        ctx.lineWidth = 1.2 + random() * 1.5;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        const length = 4 + random() * 13;
+        const rise = 1.5 + random() * 2.5;
+        const lineWidth = 1.2 + random() * 1.5;
+        if (j < quality.snow) {
+          ctx.beginPath();
+          ctx.moveTo(x, yy);
+          ctx.lineTo(x + side * length, yy - rise);
+          ctx.strokeStyle = 'rgba(207, 222, 218, 0.66)';
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
       }
     }
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = Math.max(1, 4 - (detail | 0));
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
