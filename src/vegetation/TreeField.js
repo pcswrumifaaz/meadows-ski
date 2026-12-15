@@ -6,7 +6,8 @@ import { makeConifer, makeTreeBillboardTexture, makeTreeBillboardGeometry } from
 import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
-export const LOD = [{ max: 130 }, { max: 330 }, { max: 650 }, { max: Infinity }];
+// Textured crossed-card trees begin at 55 m; only the immediate foreground stays fully 3D.
+export const LOD = [{ max: 55 }, { max: 180 }, { max: 500 }, { max: Infinity }];
 const BATCH_CHUNKS = 4, BATCH_M = CH * BATCH_CHUNKS;
 const CLUSTERS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
 const LOD_BOUNDS = LOD.slice(0, -1).map(x => x.max);
@@ -40,14 +41,15 @@ export class TreeField {
   constructor(scene, terrain, camera, store = defaultStore) {
     this.terrain = terrain; this.camera = camera; this.store = store;
     this.group = new THREE.Group(); scene.add(this.group);
-    this.geoms = [makeConifer(0), makeConifer(1), makeConifer(2), makeTreeBillboardGeometry()];
+    const treeCards = makeTreeBillboardGeometry();
+    this.geoms = [makeConifer(0), treeCards, treeCards, treeCards];
     // Close trees use 3D geometry; distant trees use alpha-tested crossed texture cards.
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
     this.cardMat = new THREE.MeshLambertMaterial({
       map: makeTreeBillboardTexture(), vertexColors: true, side: THREE.DoubleSide,
       alphaTest: 0.28, transparent: false, depthWrite: true
     });
-    this.materials = [this.mat, this.mat, this.mat, this.cardMat];
+    this.materials = [this.mat, this.cardMat, this.cardMat, this.cardMat];
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
     this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
     this.clearingBuckets = new Map(); this.clearingRunCount = 0; this.clearingSegmentCount = 0;
