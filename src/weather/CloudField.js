@@ -16,6 +16,16 @@ const fbm2 = (x, z, s) => 0.55 * noise2(x, z, s) + 0.3 * noise2(x * 2.1, z * 2.1
 /** Periodic 3D value noise. The integer lattice wraps exactly at each octave,
  * so the 64^3 texture has no seams on any axis when sampled with RepeatWrapping. */
 const fade5 = t => t * t * t * (t * (t * 6 - 15) + 10);
+const fade3 = t => t * t * (3 - 2 * t);
+function valueNoise3(x, y, z, seed) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = fade3(x - ix), fy = fade3(y - iy), fz = fade3(z - iz);
+  const h = (dx, dy, dz) => hash3(ix + dx, iy + dy, iz + dz, seed);
+  const mix = (a, b, t) => a + (b - a) * t;
+  const z0 = mix(mix(h(0, 0, 0), h(1, 0, 0), fx), mix(h(0, 1, 0), h(1, 1, 0), fx), fy);
+  const z1 = mix(mix(h(0, 0, 1), h(1, 0, 1), fx), mix(h(0, 1, 1), h(1, 1, 1), fx), fy);
+  return mix(z0, z1, fz);
+}
 const mod = (v, n) => ((v % n) + n) % n;
 function hash3(i, j, k, seed) {
   let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(k | 0, 2246822519) ^ Math.imul(seed | 0, 3266489917);
@@ -86,17 +96,34 @@ export class FieldBuilder {
       const nF = fbm2(px * 1.25 + 11, pz * 1.25 - 5, 9);
       const m = smooth(0.62 - 0.08 * cover, 0.78 - 0.08 * cover, n2), base = zB - 0.7 * lift, top = zT + 0.35 * lift, depth = Math.max(1, top - base);
       const fogMask = smooth(0.52, 0.74, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
+      // Fade cloud density near the finite simulation-volume walls, so the box edge never
+      // appears as a flat, vertical cloud face when the camera looks toward the horizon.
+      const edgeDistance = Math.min(x - J.bx, J.bx + GRID.sx - x, z - J.bz, J.bz + GRID.sz - z);
+      const volumeFade = smooth(0, 2800, edgeDistance);
+      const cloudX = x + J.driftX, cloudZ = z + J.driftZ;
+      const baseShape = valueNoise3(cloudX / 7200, 0, cloudZ / 7200, J.seed + 81);
+      const topShape = valueNoise3(cloudX / 5100, 0, cloudZ / 5100, J.seed + 93);
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
-        if (cloudy && m > 0) {
-          // One substantial cloud body from cloud base to cloud top. The 3D noise in the
-          // raymarch shader shapes this volume into rounded billows; do not split it into decks.
-          const cloudBase = base + (n2 - 0.5) * 90;
-          const cloudTop = top + (n2 - 0.5) * 240;
-          const depth = Math.max(1, cloudTop - cloudBase);
-          const lowerEdge = smooth(cloudBase, cloudBase + Math.min(260, depth * 0.18), L.z);
-          const upperEdge = smooth(cloudTop, cloudTop - Math.min(420, depth * 0.24), L.z);
-          lwc = 0.72 * lowerEdge * upperEdge * m;
+        if (cloudy) {
+          // True 3D cloud occupancy is built per voxel, not extruded from a 2D coverage mask.
+          // Domain warping breaks up the envelope into rounded, connected cumulus billows.
+          const yWorld = L.z;
+          const warpX = (valueNoise3(cloudX / 8500, yWorld / 4300, cloudZ / 8500, J.seed + 31) - 0.5) * 2600;
+          const warpY = (valueNoise3(cloudX / 8500, yWorld / 4300, cloudZ / 8500, J.seed + 47) - 0.5) * 1050;
+          const warpZ = (valueNoise3(cloudX / 8500, yWorld / 4300, cloudZ / 8500, J.seed + 59) - 0.5) * 2600;
+          const sx = cloudX + warpX, sy = yWorld + warpY, sz = cloudZ + warpZ;
+          const broad = valueNoise3(sx / 5600, sy / 2700, sz / 5600, J.seed + 7);
+          const medium = valueNoise3(sx / 2700, sy / 1350, sz / 2700, J.seed + 17);
+          const fine = valueNoise3(sx / 1350, sy / 680, sz / 1350, J.seed + 29);
+          const structure = 0.64 * broad + 0.27 * medium + 0.09 * fine;
+          const threshold = 0.60 - 0.15 * cover;
+          const occupancy = smooth(threshold, threshold + 0.16, structure);
+          const cloudBase = base + (baseShape - 0.5) * 420;
+          const cloudTop = top + (topShape - 0.5) * 1050;
+          const lowerEdge = smooth(cloudBase, cloudBase + 300, yWorld);
+          const upperEdge = smooth(cloudTop, cloudTop - 560, yWorld);
+          lwc = 0.88 * occupancy * lowerEdge * upperEdge * volumeFade;
         }
         if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
