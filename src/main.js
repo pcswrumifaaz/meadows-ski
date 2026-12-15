@@ -122,7 +122,7 @@ addEventListener('resize', () => {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
-  skier.update(dt); lifts.animate(dt); weather.update(dt); weather.render();
+  lifts.animate(dt); skier.update(dt); weather.update(dt); weather.render();
 
   // Adaptive volumetric resolution: lower GPU pixel cost under 40 FPS, recover slowly above 50.
   fpsFrames++;
