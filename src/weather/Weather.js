@@ -22,7 +22,11 @@ export class Weather {
     Object.assign(this.fieldTex, { format: THREE.RGFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, wrapR: THREE.ClampToEdgeWrapping, unpackAlignment: 1, needsUpdate: true });
     this.noiseTex = new THREE.Data3DTexture(makeNoise3D(64), 64, 64, 64);
     Object.assign(this.noiseTex, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, unpackAlignment: 1, needsUpdate: true });
-    this.pass = new VolumetricPass(renderer, scene, camera, this.fieldTex, this.noiseTex); this.precip = new Precipitation(scene);
+    this.pass = new VolumetricPass(renderer, scene, camera, this.fieldTex, this.noiseTex);
+    // Share the exact cloud-field and sun-direction uniforms with the terrain shader,
+    // so its cloud shadows follow the same moving weather volume as the volumetric sky.
+    this.terrain?.setCloudLighting(this.pass.uniforms);
+    this.precip = new Precipitation(scene);
     this._refreshLocal(); this._beginBuild(); while (!this.builder.step(1e9)) { /* first field is built at once */ } this._publish();
     if (typeof document !== 'undefined') {
       if (panel) {
