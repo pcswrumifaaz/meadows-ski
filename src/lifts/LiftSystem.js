@@ -488,8 +488,9 @@ export class LiftSystem {
       };
       anim = dt => {
         // Advance on every rendered frame; throttling to 30 Hz made chairs visibly step.
-        phase = (phase + speed * Math.min(Math.max(dt, 0), 0.1)) % total;
+        phase = (phase + baseSpeed * this.speedMultiplier * Math.min(Math.max(dt, 0), 0.1)) % total;
         rideData.phase = phase;
+        rideData.speed = baseSpeed * this.speedMultiplier;
         place();
       };
     }
