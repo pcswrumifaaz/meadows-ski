@@ -9,7 +9,7 @@ export class VolumetricPass {
     const v3 = () => ({ value: new THREE.Vector3() });
     this.uniforms = { tColor: { value: null }, tDepth: { value: null }, tField: { value: fieldTex },
       uProjInv: { value: camera.projectionMatrixInverse }, uViewInv: { value: camera.matrixWorld }, uCamPos: v3(), uBoxMin: v3(), uBoxSize: { value: new THREE.Vector3(GRID.sx, GRID.sy, GRID.sz) },
-      uShift: v3(), uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: v3(), uSkyZenith: v3(), uSkyHorizon: v3(), uAmbient: v3(), uTime: { value: 0 }, uDensity: { value: 1 } };
+      uShift: v3(), uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: v3(), uSkyZenith: v3(), uSkyHorizon: v3(), uAmbient: v3(), uTime: { value: 0 }, uDensity: { value: 1 }, uCameraInsideCloud: { value: 0 } };
     this.material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: QUAD_VERT, fragmentShader: VOLUME_FRAG, uniforms: this.uniforms, depthTest: false, depthWrite: false });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material); this.quad.frustumCulled = false;
     this.quadScene = new THREE.Scene(); this.quadScene.add(this.quad); this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
