@@ -13,15 +13,46 @@ export function noise2(x, z, s = 0) { const i = Math.floor(x), j = Math.floor(z)
   return (hash2(i, j, s) * (1 - u) + hash2(i + 1, j, s) * u) * (1 - v) + (hash2(i, j + 1, s) * (1 - u) + hash2(i + 1, j + 1, s) * u) * v; }
 const fbm2 = (x, z, s) => 0.55 * noise2(x, z, s) + 0.3 * noise2(x * 2.1, z * 2.1, s + 7) + 0.15 * noise2(x * 4.3, z * 4.3, s + 13);
 
-/** Tileable 3D value-noise fbm (uint8, size^3) for cloud detail in the shader. */
+/** Periodic 3D value noise. The integer lattice wraps exactly at each octave,
+ * so the 64^3 texture has no seams on any axis when sampled with RepeatWrapping. */
+const fade5 = t => t * t * t * (t * (t * 6 - 15) + 10);
+const mod = (v, n) => ((v % n) + n) % n;
+function hash3(i, j, k, seed) {
+  let h = Math.imul(i | 0, 374761393) ^ Math.imul(j | 0, 668265263) ^ Math.imul(k | 0, 2246822519) ^ Math.imul(seed | 0, 3266489917);
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function periodicNoise3(x, y, z, period, seed) {
+  const X = x * period, Y = y * period, Z = z * period;
+  const ix = Math.floor(X), iy = Math.floor(Y), iz = Math.floor(Z);
+  const fx = fade5(X - ix), fy = fade5(Y - iy), fz = fade5(Z - iz);
+  const a = mod(ix, period), b = mod(iy, period), c = mod(iz, period);
+  const h = (dx, dy, dz) => hash3(mod(a + dx, period), mod(b + dy, period), mod(c + dz, period), seed);
+  const mix = (u, v, t) => u + (v - u) * t;
+  const z00 = mix(h(0, 0, 0), h(0, 0, 1), fz);
+  const z10 = mix(h(1, 0, 0), h(1, 0, 1), fz);
+  const z01 = mix(h(0, 1, 0), h(0, 1, 1), fz);
+  const z11 = mix(h(1, 1, 0), h(1, 1, 1), fz);
+  return mix(mix(z00, z10, fx), mix(z01, z11, fx), fy);
+}
+
+/** Detailed, tileable 3D FBM. Octaves have independent seeds and increasing vertical detail. */
 export function makeNoise3D(n = 64) {
-  const out = new Uint8Array(n * n * n), lat = (f, i, j, k, s) => { const m = f; return hash2(((i % m) + m) % m + ((k % m) + m) % m * 131, ((j % m) + m) % m, s + f); };
-  const oct = (x, y, z, f, s) => { const X = x * f, Y = y * f, Z = z * f, i = Math.floor(X), j = Math.floor(Y), k = Math.floor(Z), fx = X - i, fy = Y - j, fz = Z - k, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
-    const L = (a, b, c) => lat(f, i + a, j + b, k + c, s), l = (a, b, t) => L(a, b, 0) * (1 - w) + L(a, b, 1) * w;
-    return ((l(0, 0) * (1 - u) + l(1, 0) * u) * (1 - v) + (l(0, 1) * (1 - u) + l(1, 1) * u) * v); };
+  const out = new Uint8Array(n * n * n);
+  const octaves = [
+    { frequency: 4, amplitude: 0.50, seed: 11 },
+    { frequency: 8, amplitude: 0.27, seed: 23 },
+    { frequency: 16, amplitude: 0.15, seed: 37 },
+    { frequency: 32, amplitude: 0.08, seed: 53 }
+  ];
   for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const px = x / n, py = y / n, pz = z / n, v = 0.5 * oct(px, py, pz, 4, 1) + 0.28 * oct(px, py, pz, 8, 2) + 0.14 * oct(px, py, pz, 16, 3) + 0.08 * oct(px, py, pz, 32, 4);
-    out[x + n * (y + n * z)] = Math.round(clamp(v, 0, 1) * 255);
+    const px = x / n, py = y / n, pz = z / n;
+    let value = 0;
+    for (const octave of octaves) {
+      value += octave.amplitude * periodicNoise3(px, py, pz, octave.frequency, octave.seed);
+    }
+    out[x + n * (y + n * z)] = Math.round(clamp(value, 0, 1) * 255);
   }
   return out;
 }
@@ -47,12 +78,12 @@ export class FieldBuilder {
       const i = J.col % nx, k = (J.col / nx) | 0, x = J.bx + (i + 0.5) * dx, z = J.bz + (k + 0.5) * dz;
       const gx = ((hs[Math.min(nx - 1, i + 1) + nx * k] - hs[Math.max(0, i - 1) + nx * k]) / (dx * (i === 0 || i === nx - 1 ? 1 : 2))), gz = ((hs[i + nx * Math.min(nz - 1, k + 1)] - hs[i + nx * Math.max(0, k - 1)]) / (dz * (k === 0 || k === nz - 1 ? 1 : 2)));
       const w = vx * gx + vz * gz, lift = clamp(w * 700, -500, 900);              // terrain-forced ascent (m/s) and the cloud lift it implies (m)
-      const px = (x + J.driftX) * 0.00016, pz = (z + J.driftZ) * 0.00016, n2 = fbm2(px, pz, 3), nF = fbm2(px * 1.7 + 11, pz * 1.7 - 5, 9);
+      const px = (x + J.driftX) * 0.00030, pz = (z + J.driftZ) * 0.00030, n2 = fbm2(px, pz, 3), nF = fbm2(px * 1.7 + 11, pz * 1.7 - 5, 9);
       const m = cover >= 0.98 ? 1 : smooth(1 - cover - 0.12, 1 - cover + 0.12, n2), base = zB - 0.7 * lift, top = zT + 0.35 * lift, depth = Math.max(1, top - base);
       const fogMask = smooth(0.12, 0.5, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
-        if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(1.1, 0.4 * 0.0022 * (L.z - base)) * smooth(top, top - 0.25 * depth, L.z) * m;
+        if (cloudy && m > 0 && L.z > base && L.z < top) lwc = Math.min(0.92, 0.4 * 0.0017 * (L.z - base)) * smooth(base, base + 0.14 * depth, L.z) * smooth(top, top - 0.24 * depth, L.z) * m;
         if (L.fog > 0) lwc = Math.max(lwc, Math.min(0.7, L.fog) * fogMask);
         d[idx] = Math.round(clamp(lwc * 100, 0, 255)); d[idx + 1] = Scol > 0 && L.z < top ? Math.round(clamp(Scol * (L.snow ? 1 : 0.45) * 30, 0, 255)) : 0;
       }
