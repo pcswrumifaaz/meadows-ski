@@ -114,8 +114,8 @@ const makeTerrainMaterial = (tint = 0xffffff) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <lights_fragment_end>',
       `#include <lights_fragment_end>
-      reflectedLight.directDiffuse *= 4.0;
-      reflectedLight.directSpecular *= 2.0;
+      reflectedLight.directDiffuse *= 2.5;
+      reflectedLight.directSpecular *= 1.25;
       reflectedLight.indirectDiffuse *= 0.32;
       reflectedLight.indirectSpecular *= 0.55;`
     );
