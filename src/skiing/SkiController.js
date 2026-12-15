@@ -67,8 +67,8 @@ export class SkiController {
         return;
       }
       if (this.freecam) {
-        if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
-          e.preventDefault();
+        if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(e.code)) {
+          if (e.code.startsWith('Key')) e.preventDefault();
           this.keys.add(e.code);
         }
         return;
@@ -314,10 +314,14 @@ export class SkiController {
     this._freeRight.set(Math.cos(this.freecamYaw), 0, Math.sin(this.freecamYaw)).normalize();
 
     const forwardInput = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const rightInput = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    // Deliberately reversed lateral controls: A strafes right, D strafes left.
+    const rightInput = (this.keys.has('KeyA') ? 1 : 0) - (this.keys.has('KeyD') ? 1 : 0);
     const inputLength = Math.hypot(forwardInput, rightInput);
+    const fast = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const slow = this.keys.has('ControlLeft') || this.keys.has('ControlRight');
+    const speedMultiplier = slow ? 0.25 : fast ? 4 : 1;
     if (inputLength > 0) {
-      const scale = this.freecamSpeed * dt / Math.max(1, inputLength);
+      const scale = this.freecamSpeed * speedMultiplier * dt / Math.max(1, inputLength);
       this.camera.position.addScaledVector(this._freeForward, forwardInput * scale);
       this.camera.position.addScaledVector(this._freeRight, rightInput * scale);
     }
