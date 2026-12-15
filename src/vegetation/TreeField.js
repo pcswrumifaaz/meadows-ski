@@ -20,7 +20,7 @@ export function elevationTint(elevM) {
 const hash = (x, z, s) => { const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
 
 // Difficulty-based piste widths plus a dedicated lift clearance. Units are metres internally.
-const FT = 0.3048, LIFT_CLEARING_RADIUS = 40 * FT;
+const FT = 0.3048, MAX_TREE_HEIGHT = 50 * FT, LIFT_CLEARING_RADIUS = 40 * FT;
 const cellKey = (x,z) => `${Math.floor(x/CH)}_${Math.floor(z/CH)}`;
 function runWidth(run) {
  const d=String(run?.difficulty??'').toLowerCase().replace(/[ -]+/g,'_');
@@ -33,7 +33,7 @@ function runWidth(run) {
 /** Tree size from detected crown radius and ground elevation. */
 export function treeSize(r, elevM) {
   const ef = clamp(1 - (elevM - 1850) / 700, 0.45, 1);
-  return { height: clamp(8.5 * r, 2.5, 48) * ef, radius: clamp(1.3 * r, 0.7, 7) * (0.6 + 0.4 * ef) };
+  return { height: Math.min(MAX_TREE_HEIGHT, clamp(8.5 * r, 2.5, 48) * ef), radius: clamp(1.3 * r, 0.7, 7) * (0.6 + 0.4 * ef) };
 }
 
 export class TreeField {
