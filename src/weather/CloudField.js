@@ -100,11 +100,14 @@ export class FieldBuilder {
       const i = J.col % nx, k = (J.col / nx) | 0, x = J.bx + (i + 0.5) * dx, z = J.bz + (k + 0.5) * dz;
       const gx = ((hs[Math.min(nx - 1, i + 1) + nx * k] - hs[Math.max(0, i - 1) + nx * k]) / (dx * (i === 0 || i === nx - 1 ? 1 : 2))), gz = ((hs[i + nx * Math.min(nz - 1, k + 1)] - hs[i + nx * Math.max(0, k - 1)]) / (dz * (k === 0 || k === nz - 1 ? 1 : 2)));
       const w = vx * gx + vz * gz, lift = clamp(w * 700, -500, 900);              // terrain-forced ascent (m/s) and the cloud lift it implies (m)
-      const px = (x + J.driftX) * 0.00012, pz = (z + J.driftZ) * 0.00012;
-      // Cloud coverage uses only broad, slowly varying structures. Fine noise is reserved for cloud-surface detail in the shader.
-      const n2 = 0.78 * noise2(px, pz, 3) + 0.22 * noise2(px * 1.8, pz * 1.8, 10), nF = fbm2(px * 1.7 + 11, pz * 1.7 - 5, 9);
-      const m = smooth(1.12 - cover, 1.42 - cover, n2), base = zB - 0.7 * lift, top = zT + 0.35 * lift, depth = Math.max(1, top - base);
-      const fogMask = smooth(0.12, 0.5, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
+      // Localized cloud cells: a tighter, coherent horizontal field creates a few substantial
+      // cloud masses instead of filling the whole map with noisy fragments. Storms widen them
+      // slightly, but never turn the entire field into one continuous blanket.
+      const px = (x + J.driftX) * 0.00020, pz = (z + J.driftZ) * 0.00020;
+      const n2 = 0.88 * noise2(px, pz, 3) + 0.12 * noise2(px * 1.55, pz * 1.55, 10);
+      const nF = fbm2(px * 1.25 + 11, pz * 1.25 - 5, 9);
+      const m = smooth(0.62 - 0.08 * cover, 0.78 - 0.08 * cover, n2), base = zB - 0.7 * lift, top = zT + 0.35 * lift, depth = Math.max(1, top - base);
+      const fogMask = smooth(0.52, 0.74, nF), Scol = cloudy && m > 0.5 && S > 0 ? S * clamp(1 + 0.45 * w, 0.15, 2.6) * (cover < 0.98 ? smooth(0.5, 0.8, n2) : 1) : 0;
       for (let j = 0; j < ny; j++) {
         const L = layers[j], idx = (i + nx * (j + ny * k)) * 2; let lwc = 0;
         if (cloudy && m > 0) {
