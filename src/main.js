@@ -38,7 +38,7 @@ const trees = new TreeField(scene, terrain, camera);
 const runs = new RunOverlay(scene, terrain);
 const seedParam = new URLSearchParams(location.search).get('seed');   // add ?seed=7 to the address to replay the same weather
 const weather = new Weather({ scene, renderer, camera, terrain, sun, hemi, seed: seedParam ? +seedParam : undefined, panel: false });   // compact HUD owns the visible weather panel
-const setOsm = d => { lifts.setData(d); runs.setData(d); trees.setClearingRuns(d.runs || []); };
+const setOsm = d => { lifts.setData(d); runs.setData(d); trees.setClearingRuns(d.runs || [], d.lifts || []); };
 
 // Spawn the skier as soon as the first terrain tile covers the lodge area.
 terrain.onTileLoaded = () => { skier.placeAtSpawn(0, 0); };
