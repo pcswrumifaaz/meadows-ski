@@ -2,7 +2,7 @@
 // and swaps among four shared geometry LODs; it remains in the scene at every distance.
 import * as THREE from 'three';
 import * as defaultStore from './TreeStore.js';
-import { makeConifer, makeTreeBillboardTexture, makeTreeBillboardGeometry } from './TreeModel.js';
+import { makeTreeBillboardTexture, makeTreeBillboardGeometry } from './TreeModel.js';
 import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
@@ -42,14 +42,15 @@ export class TreeField {
     this.terrain = terrain; this.camera = camera; this.store = store;
     this.group = new THREE.Group(); scene.add(this.group);
     const treeCards = makeTreeBillboardGeometry();
-    this.geoms = [makeConifer(0), treeCards, treeCards, treeCards];
-    // Close trees use 3D geometry; distant trees use alpha-tested crossed texture cards.
+    // Every LOD, including the immediate foreground, uses the textured tree silhouette.
+    this.geoms = [treeCards, treeCards, treeCards, treeCards];
+    // The texture is applied at every distance; crossed cards keep the close-up trees volumetric.
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide });
     this.cardMat = new THREE.MeshLambertMaterial({
       map: makeTreeBillboardTexture(), vertexColors: true, side: THREE.DoubleSide,
-      alphaTest: 0.28, transparent: false, depthWrite: true
+      alphaTest: 0.16, transparent: false, depthWrite: true
     });
-    this.materials = [this.mat, this.cardMat, this.cardMat, this.cardMat];
+    this.materials = [this.cardMat, this.cardMat, this.cardMat, this.cardMat];
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
     this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
     this.clearingBuckets = new Map(); this.clearingRunCount = 0; this.clearingSegmentCount = 0;
