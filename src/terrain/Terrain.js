@@ -13,7 +13,7 @@ export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell =
 ];
 const MAX_ACTIVE = 8, ELEV0 = CONFIG.origin.elevM, Q = N - 1, M = N * N;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q]; // main-grid vertex index along N, S, W, E edges
-const SNOW = [1, 1, 1], ROCK = [1, 1, 1];
+const SNOW = [0.94, 0.98, 1.08], ROCK = [0.58, 0.70, 0.88];
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 const TOP = new Uint32Array(Q * Q * 6); // top-surface-only index, used for normals
@@ -59,11 +59,14 @@ function makeSnowTexture() {
 }
 const SNOW_TEXTURE = makeSnowTexture();
 
-const makeTerrainMaterial = (tint = 0xffffff) => new THREE.MeshStandardMaterial({
+const makeTerrainMaterial = (tint = 0xffffff) => new THREE.MeshPhysicalMaterial({
   color: tint,
   map: SNOW_TEXTURE,
   vertexColors: true,
-  roughness: 0.98
+  roughness: 0.48,
+  metalness: 0.015,
+  clearcoat: 0.28,
+  clearcoatRoughness: 0.32
 });
 
 export class Terrain {
@@ -163,6 +166,7 @@ export class Terrain {
     t.idx = new THREE.BufferAttribute(new Uint32Array(Q * Q * 6 + 4 * Q * 6), 1);
     g.setIndex(t.idx);
     const mesh = new THREE.Mesh(g, this.mat);
+    mesh.receiveShadow = true;
     mesh.position.set(t.i * t.size, 0, t.j * t.size);
     return mesh;
   }
