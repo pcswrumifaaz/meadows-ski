@@ -21,14 +21,26 @@ const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 40
 camera.position.set(250, 300, 350);
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
 const hemi = new THREE.HemisphereLight(0xdfefff, 0x8a9aa8, 1.1);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(600, 900, 400);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -5000;
+sun.shadow.camera.right = 5000;
+sun.shadow.camera.top = 5000;
+sun.shadow.camera.bottom = -5000;
+sun.shadow.camera.near = 10;
+sun.shadow.camera.far = 12000;
+sun.shadow.bias = -0.00015;
+sun.shadow.normalBias = 0.025;
 scene.add(sun);
 
 const terrain = new Terrain(scene);
