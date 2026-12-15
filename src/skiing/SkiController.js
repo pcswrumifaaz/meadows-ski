@@ -99,7 +99,7 @@ export class SkiController {
       const dy = e.clientY - this.lastPointer.y;
       this.lastPointer = { x: e.clientX, y: e.clientY };
       if (this.freecam) {
-        this.freecamYaw -= dx * 0.0042; // Inverted horizontal look: drag left looks right, drag right looks left.
+        this.freecamYaw += dx * 0.0042; // Standard horizontal look: drag left looks left, drag right looks right.
         this.freecamPitch = clamp(this.freecamPitch - dy * 0.0035, -1.48, 1.48);
       } else {
         this.cameraYawOffset -= dx * 0.0055;
