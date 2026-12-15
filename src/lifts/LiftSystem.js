@@ -149,7 +149,7 @@ export class LiftSystem {
     this.items = [];
     this.dummy = new THREE.Object3D();
     this.animAccum = 0;
-    this.speedMode = 'normal'; this.speedMultiplier = 1;
+    this.speedMode = '1x'; this.speedMultiplier = 1;
   }
 
   setSpeedMode(mode) { const p = { '1x':1, '2x':2, '4x':4, '8x':8 }; if (!(mode in p)) return false; this.speedMode=mode; this.speedMultiplier=p[mode]; return true; }
