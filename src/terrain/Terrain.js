@@ -22,10 +22,48 @@ for (let r = 0, k = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
 }
 const TOP_ATTR = new THREE.BufferAttribute(TOP, 1);
 
+// Seamless, subtle snow grain. UVs are measured in world metres, so the texture
+// stays the same physical size across terrain tile LODs instead of stretching per tile.
+function makeSnowTexture() {
+  const size = 256, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(size, size);
+  let seed = 17391;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const noise = new Float32Array(size * size);
+  for (let i = 0; i < noise.length; i++) noise[i] = rand();
+  // Blend each pixel with its neighbours for fine, natural-looking packed snow variation.
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x;
+    const n = (noise[i] * 0.48 + noise[y * size + ((x + 1) & 255)] * 0.18 +
+      noise[((y + 1) & 255) * size + x] * 0.18 +
+      noise[((y + 255) & 255) * size + ((x + 255) & 255)] * 0.16) - 0.5;
+    const grain = Math.round(239 + n * 15);
+    const p = i * 4;
+    image.data[p] = grain - 2;
+    image.data[p + 1] = grain;
+    image.data[p + 2] = Math.min(255, grain + 5);
+    image.data[p + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1 / 28, 1 / 28);
+  texture.anisotropy = 4;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  return texture;
+}
+const SNOW_TEXTURE = makeSnowTexture();
+
 const makeTerrainMaterial = (tint = 0xffffff) => new THREE.MeshStandardMaterial({
   color: tint,
+  map: SNOW_TEXTURE,
   vertexColors: true,
-  roughness: 0.95
+  roughness: 0.98
 });
 
 export class Terrain {
@@ -96,10 +134,17 @@ export class Terrain {
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
       const k = (r * N + c) * 3; pos[k] = c * cell; pos[k + 1] = h[r * N + c]; pos[k + 2] = r * cell;
     }
+    const uv = new Float32Array((M + 4 * N) * 2);
+    for (let r = 0; r < N; r++) for (let col = 0; col < N; col++) {
+      const v = r * N + col;
+      uv[v * 2] = col * cell;
+      uv[v * 2 + 1] = r * cell;
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(TOP_ATTR);
-    g.computeVertexNormals(); // top surface only, so skirts cannot tilt edge normals
+    g.computeVertexNormals(); // indexed shared vertices give smooth shading without changing elevation detail
     const nrm = g.attributes.normal.array, col = new Float32Array((M + 4 * N) * 3);
     for (let v = 0; v < M; v++) {
       const m = smooth(0.28, 0.5, 1 - nrm[v * 3 + 1]);
@@ -111,6 +156,7 @@ export class Terrain {
         const m = edge(k), s = M + e * N + k;
         pos[s * 3] = pos[m * 3]; pos[s * 3 + 1] = pos[m * 3 + 1] - depth; pos[s * 3 + 2] = pos[m * 3 + 2];
         for (let a = 0; a < 3; a++) { nrm[s * 3 + a] = nrm[m * 3 + a]; col[s * 3 + a] = col[m * 3 + a]; }
+        uv[s * 2] = uv[m * 2]; uv[s * 2 + 1] = uv[m * 2 + 1];
       }
     });
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
