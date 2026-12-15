@@ -1,7 +1,7 @@
 // Ties the simulated weather to the game: time (100x), the 3D weather field, sun / sky / fog, snowfall particles, and an info panel.
 import * as THREE from 'three';
 import { WeatherSim, START_T, sunAt } from './WeatherSim.js';
-import { FieldBuilder, GRID, makeNoise3D } from './CloudField.js';
+import { FieldBuilder, GRID } from './CloudField.js';
 import { VolumetricPass } from './VolumetricPass.js';
 import { Precipitation } from './Precipitation.js';
 import { CONFIG } from '../core/config.js';
@@ -20,9 +20,8 @@ export class Weather {
     const { nx, ny, nz } = GRID;
     this.fieldTex = new THREE.Data3DTexture(new Uint8Array(nx * ny * nz * 2), nx, ny, nz);
     Object.assign(this.fieldTex, { format: THREE.RGFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, wrapR: THREE.ClampToEdgeWrapping, unpackAlignment: 1, needsUpdate: true });
-    this.noiseTex = new THREE.Data3DTexture(makeNoise3D(64), 64, 64, 64);
-    Object.assign(this.noiseTex, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, unpackAlignment: 1, needsUpdate: true });
-    this.pass = new VolumetricPass(renderer, scene, camera, this.fieldTex, this.noiseTex);
+    // All cloud shape detail is baked into the 3D density field; no secondary noise volume is needed.
+    this.pass = new VolumetricPass(renderer, scene, camera, this.fieldTex);
     this.precip = new Precipitation(scene);
     this._refreshLocal(); this._beginBuild(); while (!this.builder.step(1e9)) { /* first field is built at once */ } this._publish();
     if (typeof document !== 'undefined') {
@@ -61,7 +60,7 @@ export class Weather {
     this.D.x += w.u * advection * dt; this.D.z += -w.v * advection * dt;
     if (!this.builder.job && this.real - this.buildStart > 2) this._beginBuild();
     if (this.builder.job && this.builder.step(1.5)) this._publish();
-    const u = this.pass.uniforms; u.uShift.value.set(this.D.x - this.shownD.x, 0, this.D.z - this.shownD.z); u.uWind.value.set(-this.D.x * 0.0042, 0, -this.D.z * 0.0042); u.uTime.value = this.real;
+    const u = this.pass.uniforms; u.uShift.value.set(this.D.x - this.shownD.x, 0, this.D.z - this.shownD.z); u.uTime.value = this.real;
     const L = this.local, dens = L.S > 0.02 ? clamp(Math.sqrt(L.S / (L.snow ? 2.5 : 4)), 0.05, 1) : 0, surf = L.wind;
     this.precip.update(this.camera.position, dens, L.snow, [surf.u * 0.5, -surf.v * 0.5], this.real);
   }
