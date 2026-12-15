@@ -19,16 +19,17 @@ export function elevationTint(elevM) {
 }
 const hash = (x, z, s) => { const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
 
-// Clear a 16 m-wide corridor centered on every non-double-black piste.
-// OSM's "expert" difficulty is treated as double-black and is deliberately preserved.
-const CLEARING_WIDTH = 16, CLEARING_RADIUS = CLEARING_WIDTH * 0.5;
-const cellKey = (x, z) => `${Math.floor(x / CH)}_${Math.floor(z / CH)}`;
-function isDoubleBlackRun(run) {
-  const difficulty = String(run?.difficulty ?? '').toLowerCase().replace(/[ -]+/g, '_');
-  const labels = `${run?.name ?? ''} ${run?.ref ?? ''} ${run?.difficulty ?? ''}`.toLowerCase();
-  return difficulty === 'expert' || difficulty.includes('double_black') || /double[\s_-]*black/.test(labels);
+// Difficulty-based piste widths plus a dedicated lift clearance. Units are metres internally.
+const FT = 0.3048, LIFT_CLEARING_RADIUS = 40 * FT;
+const cellKey = (x,z) => `${Math.floor(x/CH)}_${Math.floor(z/CH)}`;
+function runWidth(run) {
+ const d=String(run?.difficulty??'').toLowerCase().replace(/[ -]+/g,'_');
+ const labels=`${run?.name??''} ${run?.ref??''} ${run?.difficulty??''}`.toLowerCase();
+ if(d==='expert'||d.includes('double_black')||/double[\\s_-]*black/.test(labels)) return 0;
+ if(/black|advanced|difficult/.test(d)||/\\bblack\\b/.test(labels)) return 45*FT;
+ if(/easy|beginner|novice|intermediate|moderate|green|blue/.test(d)||/\\b(green|blue)\\b/.test(labels)) return 70*FT;
+ return 60*FT;
 }
-
 /** Tree size from detected crown radius and ground elevation. */
 export function treeSize(r, elevM) {
   const ef = clamp(1 - (elevM - 1850) / 700, 0.45, 1);
@@ -48,21 +49,20 @@ export class TreeField {
   }
 
   /** Build a spatial index of tree-clearing piste segments and rebuild batches with the new mask. */
-  setClearingRuns(runs = []) {
+  setClearingRuns(runs = [], lifts = []) {
     const buckets = new Map();
     let runCount = 0, segmentCount = 0;
     for (const run of runs) {
-      if (isDoubleBlackRun(run) || !Array.isArray(run.line) || run.line.length < 2) continue;
+      const width = runWidth(run);
+      if (!width || !Array.isArray(run.line) || run.line.length < 2) continue;
       runCount++;
       for (let i = 0; i < run.line.length - 1; i++) {
         const a = run.line[i], b = run.line[i + 1];
         if (!a || !b || !Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) continue;
         if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) continue;
-        const segment = { ax: a[0], az: a[1], bx: b[0], bz: b[1] };
-        const minX = Math.floor((Math.min(a[0], b[0]) - CLEARING_RADIUS) / CH);
-        const maxX = Math.floor((Math.max(a[0], b[0]) + CLEARING_RADIUS) / CH);
-        const minZ = Math.floor((Math.min(a[1], b[1]) - CLEARING_RADIUS) / CH);
-        const maxZ = Math.floor((Math.max(a[1], b[1]) + CLEARING_RADIUS) / CH);
+        const radius=width*0.5, segment={ax:a[0],az:a[1],bx:b[0],bz:b[1],radius};
+        const minX=Math.floor((Math.min(a[0],b[0])-radius)/CH), maxX=Math.floor((Math.max(a[0],b[0])+radius)/CH);
+        const minZ=Math.floor((Math.min(a[1],b[1])-radius)/CH), maxZ=Math.floor((Math.max(a[1],b[1])+radius)/CH);
         for (let ci = minX; ci <= maxX; ci++) for (let cj = minZ; cj <= maxZ; cj++) {
           const key = `${ci}_${cj}`;
           let list = buckets.get(key);
@@ -70,6 +70,16 @@ export class TreeField {
           list.push(segment);
         }
         segmentCount++;
+      }
+    }
+    for (const lift of lifts) {
+      if (!Array.isArray(lift.line) || lift.line.length<2) continue;
+      for(let i=0;i<lift.line.length-1;i++){
+        const a=lift.line[i],b=lift.line[i+1]; if(!a||!b||Math.hypot(b[0]-a[0],b[1]-a[1])<0.01) continue;
+        const radius=LIFT_CLEARING_RADIUS, segment={ax:a[0],az:a[1],bx:b[0],bz:b[1],radius,lift:true};
+        const minX=Math.floor((Math.min(a[0],b[0])-radius)/CH),maxX=Math.floor((Math.max(a[0],b[0])+radius)/CH);
+        const minZ=Math.floor((Math.min(a[1],b[1])-radius)/CH),maxZ=Math.floor((Math.max(a[1],b[1])+radius)/CH);
+        for(let ci=minX;ci<=maxX;ci++)for(let cj=minZ;cj<=maxZ;cj++){const key=`${ci}_${cj}`;let list=buckets.get(key);if(!list)buckets.set(key,list=[]);list.push(segment);}
       }
     }
     this.clearingBuckets = buckets;
@@ -88,14 +98,13 @@ export class TreeField {
   _insideClearing(x, z) {
     const segments = this.clearingBuckets.get(cellKey(x, z));
     if (!segments) return false;
-    const radius2 = CLEARING_RADIUS * CLEARING_RADIUS;
     for (const seg of segments) {
       const dx = seg.bx - seg.ax, dz = seg.bz - seg.az;
       const len2 = dx * dx + dz * dz;
       const t = Math.max(0, Math.min(1, ((x - seg.ax) * dx + (z - seg.az) * dz) / len2));
       const px = seg.ax + dx * t, pz = seg.az + dz * t;
       const ex = x - px, ez = z - pz;
-      if (ex * ex + ez * ez <= radius2) return true;
+      if (ex * ex + ez * ez <= seg.radius * seg.radius) return true;
     }
     return false;
   }
@@ -241,6 +250,6 @@ export class TreeField {
       trees += batch.n; visibleBatches++;
       if (batch.lod === 0) lod0++; else if (batch.lod === 1) lod1++; else if (batch.lod === 2) lod2++; else lod3++;
     }
-    return `trees ${trees}/${Math.round(this.store.info.trees)} (cleared ${cleared}; ${this.clearingRunCount} piste runs, ${CLEARING_WIDTH} m corridors), batches ${visibleBatches}/${this.clusters.size} (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
+    return `trees ${trees}/${Math.round(this.store.info.trees)} (cleared ${cleared}; ${this.clearingRunCount} piste runs (green/blue 70 ft, black 45 ft) + 80 ft lift corridors), batches ${visibleBatches}/${this.clusters.size} (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
   }
 }
