@@ -13,8 +13,28 @@ export const LEVELS = [   // size must equal 1024 * 2^level (baked grid); cell =
 ];
 const MAX_ACTIVE = 8, ELEV0 = CONFIG.origin.elevM, Q = N - 1, M = N * N;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q]; // main-grid vertex index along N, S, W, E edges
-const SNOW = [0.94, 0.98, 1.08], ROCK = [0.58, 0.70, 0.88];
+const SNOW = [1.0, 1.0, 1.0], ROCK = [0.62, 0.70, 0.82];
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Gently suppresses DEM stair-stepping/noise without flattening ridges or changing tile borders.
+// The blend fades to zero at the outer four samples so neighboring tiles remain position-matched.
+function smoothTerrainHeights(h, n = N, amount = 0.22) {
+  const out = h.slice();
+  const weights = [1, 2, 1];
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) {
+    let sum = 0, total = 0;
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const w = weights[dr + 1] * weights[dc + 1];
+      sum += h[(r + dr) * n + c + dc] * w;
+      total += w;
+    }
+    const edge = Math.min(r, c, n - 1 - r, n - 1 - c);
+    const fade = smooth(0, 4, edge);
+    const i = r * n + c;
+    out[i] = h[i] + (sum / total - h[i]) * amount * fade;
+  }
+  h.set(out);
+}
 
 const TOP = new Uint32Array(Q * Q * 6); // top-surface-only index, used for normals
 for (let r = 0, k = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
@@ -108,21 +128,9 @@ const makeTerrainMaterial = (tint = 0xffffff) => {
     clearcoatRoughness: 1
   });
 
-  // Keep this onBeforeCompile patch compatible with MeshPhysicalMaterial's
-  // built-in shader version. The cloud renderer uses GLSL3 sampler3D, which
-  // cannot be injected into this standard material shader on all WebGL paths.
-  // Preserve its lighting lesson: strong directional sun, restrained ambient fill.
-  material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-      reflectedLight.directDiffuse *= 2.0;
-      reflectedLight.directSpecular *= 1.15;
-      reflectedLight.indirectDiffuse *= 0.48;
-      reflectedLight.indirectSpecular *= 0.65;`
-    );
-  };
-  material.customProgramCacheKey = () => 'terrain-cloud-inspired-lighting-v3';
+  // Use Three.js's physically based lighting directly. The previous shader patch
+  // cut indirect snow illumination nearly in half, making overcast terrain muddy.
+
   return material;
 };
 
@@ -181,6 +189,7 @@ export class Terrain {
   _addTile(t, h) {
     const size = LEVELS[t.l].size;
     for (let k = 0; k < h.length; k++) h[k] -= ELEV0; // store as world Y
+    smoothTerrainHeights(h); // soften small DEM facets while preserving the large mountain forms
     const tile = { ...t, size, cell: size / Q, heights: h, dirty: false, src: h.src };
     tile.mesh = this._mesh(tile);
     this.tiles.set(t.key, tile); this.group.add(tile.mesh);
