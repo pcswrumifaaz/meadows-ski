@@ -7,7 +7,31 @@ const showStartupError = error => {
 };
 
 const params = new URLSearchParams(location.search);
-if (params.get("engine") === "babylon") {
+const useBabylon = params.get("engine") === "babylon";
+
+// Keep the active 3D engine unmistakable while testing both renderers.
+const engineBadge = document.createElement("div");
+engineBadge.id = "active-renderer-badge";
+engineBadge.textContent = useBabylon ? "BABYLON.JS · ACTIVE" : "THREE.JS · ACTIVE";
+engineBadge.style.cssText = [
+  "position:fixed",
+  "z-index:1000",
+  "top:14px",
+  "right:14px",
+  "padding:9px 13px",
+  "border:1px solid " + (useBabylon ? "rgba(190,165,255,.65)" : "rgba(130,205,255,.65)"),
+  "border-radius:10px",
+  "background:" + (useBabylon ? "rgba(65,35,115,.9)" : "rgba(15,65,100,.9)"),
+  "box-shadow:0 5px 22px rgba(0,0,0,.28)",
+  "color:#fff",
+  "font:800 12px/1.2 system-ui,sans-serif",
+  "letter-spacing:.09em",
+  "pointer-events:none",
+  "backdrop-filter:blur(12px)"
+].join(";");
+document.body.appendChild(engineBadge);
+
+if (useBabylon) {
   import("./babylon/main.js").catch(showStartupError);
 } else {
   import("./main.js").catch(showStartupError);
