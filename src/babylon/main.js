@@ -221,5 +221,7 @@ async function start() {
 
 start().catch(error => {
   console.error("Babylon prototype failed:", error);
-  statusEl.textContent = "Renderer startup failed: " + (error && error.message ? error.message : String(error));
+  const message = error && error.message ? error.message : String(error);
+  statusEl.textContent = "Renderer startup failed: " + message;
+  window.dispatchEvent(new CustomEvent("meadows:error", { detail: message }));
 });
