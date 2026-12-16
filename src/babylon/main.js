@@ -179,6 +179,10 @@ async function start() {
 
   let lastTreeRefresh = 0;
   let lastTreeCenter = { x: Infinity, z: Infinity };
+  // Do not rebuild the full tree instance buffers while the camera is travelling.
+  // Track movement every frame and refresh only after the camera has settled.
+  let lastCameraMove = performance.now();
+  let lastCameraPosition = camera.position.clone();
   let lastTerrainUpdate = 0;
   let fpsTimer = performance.now();
   let frames = 0;
@@ -200,11 +204,17 @@ async function start() {
   statusEl.textContent = "Renderer: " + result.label + " · terrain streaming";
   engine.runRenderLoop(() => {
     const now = performance.now();
+    const moved = Vector3.DistanceSquared(camera.position, lastCameraPosition) > 4;
+    if (moved) {
+      lastCameraMove = now;
+      lastCameraPosition.copyFrom(camera.position);
+    }
     if (now - lastTerrainUpdate > 300) {
       terrain.update(camera.position.x, camera.position.z);
       lastTerrainUpdate = now;
     }
-    if (now - lastTreeRefresh > 2500 && Math.hypot(camera.position.x - lastTreeCenter.x, camera.position.z - lastTreeCenter.z) > 450) {
+    if (now - lastCameraMove > 1400 && now - lastTreeRefresh > 2500 &&
+        Math.hypot(camera.position.x - lastTreeCenter.x, camera.position.z - lastTreeCenter.z) > 450) {
       treeRefresh();
       lastTreeCenter = { x: camera.position.x, z: camera.position.z };
       lastTreeRefresh = now;
