@@ -8,11 +8,13 @@ const showStartupError = error => {
 
 const params = new URLSearchParams(location.search);
 const useBabylon = params.get("engine") === "babylon";
+const appVersion = "0.2.0";
+const buildType = import.meta.env.DEV ? "DEV BUILD" : "PRODUCTION BUILD";
 
 // Keep the active 3D engine unmistakable while testing both renderers.
 const engineBadge = document.createElement("div");
 engineBadge.id = "active-renderer-badge";
-engineBadge.textContent = useBabylon ? "BABYLON.JS · ACTIVE" : "THREE.JS · ACTIVE";
+engineBadge.textContent = (useBabylon ? "BABYLON.JS" : "THREE.JS") + " · v" + appVersion + " · " + buildType;
 engineBadge.style.cssText = [
   "position:fixed",
   "z-index:1000",
