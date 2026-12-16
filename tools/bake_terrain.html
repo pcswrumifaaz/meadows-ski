@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Bake terrain (4 m)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font-family:system-ui,sans-serif;margin:16px;background:#1b2026;color:#e8edf2;max-width:900px}
+  label{display:inline-block;margin:0 12px 8px 0;font-size:13px} input,select{width:80px;padding:4px}
+  button{padding:8px 14px;font-size:14px;cursor:pointer;margin:0 6px 8px 0}
+  pre{background:#11151a;padding:10px;height:260px;overflow:auto;font-size:12px;white-space:pre-wrap}
+  progress{width:100%;height:18px} .ok{color:#6fd48a}.bad{color:#ff7b7b}.dim{color:#8a96a3}
+</style></head><body>
+<h2>Bake terrain at 4 m: Mt. Hood Meadows</h2>
+<p class="dim">Downloads the best USGS elevation (about 3.4 m here) once at 4 m cells and stores it in this browser. The game builds all its detail levels from it. Resumes if stopped. Run it at the same address as the game.</p>
+<div>
+  <label>West (m) <input id="w" type="number" value="-8192"></label>
+  <label>East (m) <input id="e" type="number" value="8192"></label>
+  <label>South (m) <input id="s" type="number" value="-8192"></label>
+  <label>North (m) <input id="n" type="number" value="8192"></label><br>
+  <label>Block <select id="f"><option>1</option><option selected>2</option><option>4</option></select> tiles/side</label>
+  <label>Parallel <select id="conc"><option>2</option><option selected>4</option><option>6</option></select></label>
+</div>
+<button id="go">Start / resume bake</button>
+<button id="stop">Stop</button>
+<button id="dl">Download backup pack</button>
+<button id="clr">Clear stored tiles</button>
+<button id="old">Delete old 1 m data</button>
+<label>Import pack <input id="imp" type="file" style="width:auto"></label>
+<progress id="bar" value="0" max="1"></progress>
+<pre id="log"></pre>
+<script type="module">
+import { CONFIG } from '../src/core/config.js';
+import { planRequest, resample, despike } from '../src/terrain/tileGeom.js';
+import { sliceBlock, quantize, TILE_M } from '../src/terrain/bakedFormat.js';
+import * as store from '../src/terrain/BakedStore.js';
+
+const $ = id => document.getElementById(id);
+const BASE = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer';
+const log = (m, c = '') => { const l = $('log'); l.insertAdjacentHTML('beforeend', `<span class="${c}">${m}</span>\n`); l.scrollTop = l.scrollHeight; };
+let stop = false, running = false;
+
+async function fetchBlock(bi, bj, f, fromArrayBuffer) {
+  const S = TILE_M * f, n = 256 * f + 1, plan = planRequest(S, bi, bj, n); // cell = S/(n-1) = 4 m
+  const url = `${BASE}/exportImage?` + new URLSearchParams({ bbox: plan.bbox.join(','), bboxSR: 4326, imageSR: 4326,
+    size: `${plan.cols},${n}`, format: 'tiff', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image' });
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 240000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal }), ct = r.headers.get('content-type') || '';
+    if (!r.ok || !ct.includes('tif')) throw new Error(`HTTP ${r.status} ${ct} ${(await r.text()).slice(0, 100)}`);
+    const img = await (await fromArrayBuffer(await r.arrayBuffer())).getImage();
+    if (img.getWidth() !== plan.cols || img.getHeight() !== n) throw new Error(`unexpected size ${img.getWidth()}x${img.getHeight()}`);
+    const raw = Float32Array.from((await img.readRasters())[0]);
+    let sum = 0, ok = 0; for (const v of raw) if (v > -1000 && v < 9000) { sum += v; ok++; }
+    if (ok < raw.length * 0.5) throw new Error(`only ${Math.round(100 * ok / raw.length)}% valid data (outside coverage?)`);
+    for (let k = 0; k < raw.length; k++) if (!(raw[k] > -1000 && raw[k] < 9000)) raw[k] = sum / ok;
+    const block = resample(raw, plan), spikes = despike(block, n, 10); // 10 m = 2.5 cells
+    return { block, n, spikes, missing: 1 - ok / raw.length };
+  } finally { clearTimeout(timer); }
+}
+
+$('go').onclick = async () => {
+  if (running) return; running = true; stop = false;
+  try {
+    await store.ensureMeta();
+    const { fromArrayBuffer } = await import('geotiff');
+    const f = +$('f').value, conc = +$('conc').value;
+    const W = +$('w').value, E = +$('e').value, S = +$('s').value, Nn = +$('n').value;
+    const i0 = Math.floor(W / TILE_M), i1 = Math.ceil(E / TILE_M) - 1, j0 = Math.floor(-Nn / TILE_M), j1 = Math.ceil(-S / TILE_M) - 1;
+    const have = new Set(await store.keys()), blocks = new Map(); let need = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!have.has(`${i}_${j}`)) { need++; blocks.set(`${Math.floor(i / f)}_${Math.floor(j / f)}`, [Math.floor(i / f), Math.floor(j / f)]); }
+    const queue = [...blocks.values()], total = queue.length; let done = 0, failed = 0, stored = 0;
+    const t0 = performance.now();
+    log(`Area needs ${need} tiles (~${(need * 0.13).toFixed(0)} MB) in ${total} requests of ${TILE_M * f} m, ${have.size} already stored.`);
+    if (!total) { log('Nothing to do.', 'ok'); return; }
+    const tick = () => { $('bar').max = total; $('bar').value = done + failed;
+      log(`  ${done}/${total} blocks, ${failed} failed, ${stored} tiles stored, ${Math.round((performance.now() - t0) / 1000)} s`); };
+    async function worker() {
+      while (queue.length && !stop) {
+        const [bi, bj] = queue.shift(); let ok = false;
+        for (let a = 1; a <= 3 && !ok && !stop; a++) {
+          const s0 = performance.now();
+          try {
+            const { block, n, spikes, missing } = await fetchBlock(bi, bj, f, fromArrayBuffer);
+            for (let ta = 0; ta < f; ta++) for (let tb = 0; tb < f; tb++) {
+              const i = bi * f + ta, j = bj * f + tb; if (have.has(`${i}_${j}`)) continue;
+              await store.put(i, j, quantize(sliceBlock(block, n, ta, tb))); have.add(`${i}_${j}`); stored++;
+            }
+            log(`block ${bi},${bj} ok in ${Math.round((performance.now() - s0) / 1000)} s` + (spikes ? ` (${spikes} spikes removed)` : '') + (missing > 0.01 ? ` (${Math.round(missing * 100)}% nodata filled)` : ''));
+            ok = true; done++;
+          } catch (e) { log(`block ${bi},${bj} attempt ${a} failed: ${e.message}`, 'bad'); await new Promise(r => setTimeout(r, 3000 * 3 ** (a - 1))); }
+        }
+        if (!ok && !stop) failed++;
+        tick();
+      }
+    }
+    await Promise.all(Array.from({ length: conc }, worker));
+    log(stop ? 'Stopped. Click Start to resume.' : failed ? `Finished with ${failed} failed blocks. Click Start again to retry them.` : 'Done. Download a backup pack, then reload the game: the label should show baked tiles.', stop || failed ? 'bad' : 'ok');
+  } catch (e) { log('Error: ' + e.message, 'bad'); } finally { running = false; }
+};
+$('stop').onclick = () => { stop = true; };
+$('dl').onclick = async () => {
+  try { const b = await store.exportPack(), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'meadows-terrain-pack.bin.gz'; a.click(); log(`Pack saved (${(b.size / 1048576).toFixed(1)} MB). Keep it: dropping it on the game page restores everything.`, 'ok'); }
+  catch (e) { log('Export failed: ' + e.message, 'bad'); }
+};
+$('imp').onchange = async e => { try { log(`Imported ${await store.importPack(e.target.files[0])} tiles.`, 'ok'); } catch (er) { log('Import failed: ' + er.message, 'bad'); } };
+$('clr').onclick = async () => { if (confirm('Delete all stored terrain tiles?')) { await store.clear(); log('Cleared.'); } };
+$('old').onclick = () => { indexedDB.deleteDatabase('meadows-lidar'); indexedDB.deleteDatabase('meadows-dem'); log('Old 1 m data and old cache deleted (frees ~100 MB).', 'ok'); };
+navigator.storage?.persist?.();
+log(`Origin ${CONFIG.origin.lat}, ${CONFIG.origin.lon}. Default area is 16 km x 16 km, summit included.`);
+</script></body></html>

@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Bake trees (standalone)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font-family:system-ui,sans-serif;margin:16px;background:#1b2026;color:#e8edf2;max-width:960px}
+  label{display:inline-block;margin:0 12px 8px 0;font-size:13px} input,select{width:70px;padding:4px}
+  button{padding:8px 14px;font-size:14px;cursor:pointer;margin:0 6px 8px 0}
+  pre{background:#11151a;padding:10px;height:220px;overflow:auto;font-size:12px;white-space:pre-wrap}
+  progress{width:100%;height:18px} canvas{width:100%;border:1px solid #445;margin-top:8px} .ok{color:#6fd48a}.bad{color:#ff7b7b}.dim{color:#8a96a3}
+</style></head><body>
+<h2>Bake trees (standalone): Mt. Hood Meadows</h2>
+<p class="dim">Open this file in a normal browser tab (no StackBlitz). It finds tree crowns in the aerial photos and saves a pack file. Then drop that file onto the game page and reload. Keep this tab open while it runs. Nothing is saved until you click Download.</p>
+<div><b>Detection:</b>
+  <label>Vegetation index &gt; <input id="ndvi" type="number" step="0.05" value="0.30"></label>
+  <label>Darker than <input id="dark" type="number" value="85"></label>
+  <label>Near-infrared above <input id="nir" type="number" value="55"></label>
+  <label>Min radius (m) <input id="rmin" type="number" step="0.25" value="1.25"></label></div>
+<div><label>Preview block i <input id="pi" type="number" value="-1"></label><label>j <input id="pj" type="number" value="-1"></label>
+  <button id="prev">Preview</button><button id="redo">Re-detect with these numbers</button></div>
+<div><b>Bake area (m from the lodge):</b>
+  <label>West <input id="w" type="number" value="-3072"></label><label>East <input id="e" type="number" value="3072"></label>
+  <label>South <input id="s" type="number" value="-3072"></label><label>North <input id="n" type="number" value="3072"></label>
+  <label>Parallel <select id="conc"><option>2</option><option selected>4</option><option>6</option></select></label></div>
+<button id="go">Start / resume bake</button><button id="stop">Stop</button><button id="dl">Download pack</button>
+<label>Load earlier pack (to resume) <input id="imp" type="file" style="width:auto"></label>
+<progress id="bar" value="0" max="1"></progress>
+<pre id="log"></pre><canvas id="cv"></canvas>
+<script type="module">
+// ---- code shared with the game (generated from the project source) ----
+const ORIGIN = { lat: 45.3318, lon: -121.6650 }, RAD = Math.PI / 180, R = 6371008.8, COS_LAT = Math.cos(ORIGIN.lat * RAD);
+function worldToLatLon(x, z) { return { lat: ORIGIN.lat - (z / R) * 180 / Math.PI, lon: ORIGIN.lon + (x / (R * COS_LAT)) * 180 / Math.PI }; }
+// ---- Web Mercator requests (native projection of the USGS aerial imagery server; much faster than asking it to reproject) ----
+const R_EARTH = 6378137, mercX = lon => lon * Math.PI / 180 * R_EARTH, mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * R_EARTH;
+
+/** Plan a Web Mercator request for a world area: square pixels in map units, ground pixel = size/(n-1) meters. */
+function planAreaMercator(x0, z0, size, n) {
+  const nw = worldToLatLon(x0, z0), se = worldToLatLon(x0 + size, z0 + size), cell = size / (n - 1);
+  const pm = cell / Math.cos((nw.lat + se.lat) / 2 * Math.PI / 180), m = 3 * pm;           // map meters per pixel, 3 px margin
+  const xmin = mercX(nw.lon) - m, ymax = mercY(nw.lat) + m;
+  const cols = Math.ceil((mercX(se.lon) + m - xmin) / pm), rows = Math.ceil((ymax - (mercY(se.lat) - m)) / pm);
+  return { n, x0, z0, cell, pm, cols, rows, xmin, ymax, bbox: [xmin, ymax - rows * pm, xmin + cols * pm, ymax] };
+}
+/** raw: Float32Array(cols*rows) from the server -> Float32Array(n*n) on the world grid (bilinear). */
+function resampleMercator(raw, plan) {
+  const { n, x0, z0, cell, pm, cols, rows, xmin, ymax } = plan, out = new Float32Array(n * n), X = new Float64Array(n), Y = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    X[k] = (mercX(worldToLatLon(x0 + k * cell, z0).lon) - xmin) / pm - 0.5;
+    Y[k] = (ymax - mercY(worldToLatLon(x0, z0 + k * cell).lat)) / pm - 0.5;
+  }
+  for (let r = 0; r < n; r++) {
+    const yy = Math.floor(Y[r]), fy = Y[r] - yy, y1 = Math.min(rows - 1, yy + 1), y0i = Math.max(0, yy);
+    for (let c = 0; c < n; c++) {
+      const xx = Math.floor(X[c]), fx = X[c] - xx, x1 = Math.min(cols - 1, xx + 1), x0i = Math.max(0, xx);
+      out[r * n + c] = (raw[y0i * cols + x0i] * (1 - fx) + raw[y0i * cols + x1] * fx) * (1 - fy) + (raw[y1 * cols + x0i] * (1 - fx) + raw[y1 * cols + x1] * fx) * fy;
+    }
+  }
+  return out;
+}
+
+// Pure tree-crown detector for aerial imagery (red, green, blue, near-infrared) on a regular grid.
+// Crown pixels = vegetated (NDVI), dark in visible light, and not in shadow (NIR still bright).
+// Tree centers = local maxima of the distance transform of the crown mask; radius = inscribed radius.
+const DEFAULTS = { ndvi: 0.30, dark: 85, nir: 55, rMin: 1.25 };
+
+function erode(m, n) {
+  const o = new Uint8Array(n * n);
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const k = r * n + c;
+    o[k] = m[k] && m[k - 1] && m[k + 1] && m[k - n] && m[k + n] && m[k - n - 1] && m[k - n + 1] && m[k + n - 1] && m[k + n + 1] ? 1 : 0; }
+  return o;
+}
+function dilate(m, n) {
+  const o = new Uint8Array(n * n);
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const k = r * n + c;
+    o[k] = m[k] || m[k - 1] || m[k + 1] || m[k - n] || m[k + n] || m[k - n - 1] || m[k - n + 1] || m[k + n - 1] || m[k + n + 1] ? 1 : 0; }
+  return o;
+}
+function chamfer(mask, n) { // 3-4 chamfer distance (pixels) to the nearest background pixel; image border counts as background
+  const d = new Float32Array(n * n);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) d[r * n + c] = mask[r * n + c] && r > 0 && c > 0 && r < n - 1 && c < n - 1 ? 1e9 : 0;
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const k = r * n + c; if (!d[k]) continue;
+    d[k] = Math.min(d[k], d[k - 1] + 3, d[k - n] + 3, d[k - n - 1] + 4, d[k - n + 1] + 4); }
+  for (let r = n - 2; r > 0; r--) for (let c = n - 2; c > 0; c--) { const k = r * n + c; if (!d[k]) continue;
+    d[k] = Math.min(d[k], d[k + 1] + 3, d[k + n] + 3, d[k + n + 1] + 4, d[k + n - 1] + 4); }
+  for (let k = 0; k < d.length; k++) d[k] /= 3;
+  return d;
+}
+
+/** bands = [R,G,B,NIR] (0..255) as Float32Array(n*n), sample (r,c) at meters (c*cell, r*cell). Returns [{x,z,r}] in meters. */
+function detectTrees(bands, n, cell, opt = {}) {
+  const o = { ...DEFAULTS, ...opt }, [R, G, B, NIR] = bands;
+  let mask = new Uint8Array(n * n);
+  for (let k = 0; k < mask.length; k++) {
+    const nd = (NIR[k] - R[k]) / (NIR[k] + R[k] + 1e-6);
+    mask[k] = nd > o.ndvi && (R[k] + G[k] + B[k]) / 3 < o.dark && NIR[k] > o.nir ? 1 : 0;
+  }
+  mask = dilate(erode(mask, n), n); // opening: drops speckles under 3 px
+  const d = chamfer(mask, n), rMinPx = o.rMin / cell, cands = [];
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const k = r * n + c, v = d[k];
+    if (v >= rMinPx && v >= d[k - 1] && v >= d[k + 1] && v >= d[k - n] && v >= d[k + n] && v >= d[k - n - 1] && v >= d[k - n + 1] && v >= d[k + n - 1] && v >= d[k + n + 1]) cands.push(k); }
+  cands.sort((a, b) => d[b] - d[a]);
+  const G_ = 24, grid = new Map(), out = [];
+  for (const k of cands) {
+    const c = k % n, r = (k / n) | 0, v = d[k], gx = (c / G_) | 0, gy = (r / G_) | 0; let ok = true;
+    for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1 && ok; dx++)
+      for (const a of grid.get((gy + dy) * 4096 + gx + dx) || []) if (Math.hypot(c - a.c, r - a.r) < 0.6 * (v + a.v)) { ok = false; break; }
+    if (!ok) continue;
+    const key = gy * 4096 + gx; (grid.get(key) || grid.set(key, []).get(key)).push({ c, r, v });
+    out.push({ x: c * cell, z: r * cell, r: v * cell });
+  }
+  return out;
+}
+
+// Pure helpers: tree chunk encoding and the portable pack format.
+// A chunk (256 m square, grid from the origin) = Uint16Array [x, z, r, x, z, r, ...] in 0.1 m units (x, z relative to chunk corner).
+const CHUNK_M = 256;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function encodeChunk(trees, ci, cj) {
+  const a = new Uint16Array(trees.length * 3);
+  trees.forEach((t, i) => { a[3 * i] = clamp(Math.round((t.x - ci * CHUNK_M) * 10), 0, 2560); a[3 * i + 1] = clamp(Math.round((t.z - cj * CHUNK_M) * 10), 0, 2560); a[3 * i + 2] = clamp(Math.round(t.r * 10), 0, 400); });
+  return a;
+}
+function decodeChunk(a, ci, cj) {
+  const out = []; for (let i = 0; i < a.length; i += 3) out.push({ x: ci * CHUNK_M + a[i] / 10, z: cj * CHUNK_M + a[i + 1] / 10, r: a[i + 2] / 10 });
+  return out;
+}
+
+// Pack = "MTK1" | u32 headerLen | header JSON {meta, chunks:[[ci,cj,count],...]} | all chunk data (uint16, header order)
+function buildPack(meta, chunks) {
+  const head = new TextEncoder().encode(JSON.stringify({ meta, chunks: chunks.map(c => [c.ci, c.cj, c.a.length / 3]) }));
+  const total = chunks.reduce((s, c) => s + c.a.length * 2, 0), out = new Uint8Array(8 + head.length + total);
+  out.set([77, 84, 75, 49]); new DataView(out.buffer).setUint32(4, head.length, true); out.set(head, 8);
+  let off = 8 + head.length; for (const c of chunks) { out.set(new Uint8Array(c.a.buffer, c.a.byteOffset, c.a.length * 2), off); off += c.a.length * 2; }
+  return out;
+}
+function parsePack(u8) {
+  if (u8[0] !== 77 || u8[1] !== 84 || u8[2] !== 75 || u8[3] !== 49) throw new Error('not a Meadows tree pack');
+  const hl = new DataView(u8.buffer, u8.byteOffset).getUint32(4, true);
+  const { meta, chunks } = JSON.parse(new TextDecoder().decode(u8.subarray(8, 8 + hl)));
+  let off = 8 + hl;
+  return { meta, chunks: chunks.map(([ci, cj, n]) => { const a = new Uint16Array(u8.slice(off, off + n * 6).buffer); off += n * 6; return { ci, cj, a }; }) };
+}
+
+
+// ---- page ----
+const $ = id => document.getElementById(id);
+const log = (m, c = '') => { const l = $('log'); l.insertAdjacentHTML('beforeend', `<span class="${c}">${m}</span>\n`); l.scrollTop = l.scrollHeight; };
+const BLOCK = 512, PAD = 8, CELL = 0.8, SIZE = BLOCK + 2 * PAD, NS = Math.round(SIZE / CELL) + 1;   // 528 m window at 0.8 m = 661 samples
+const per = BLOCK / CHUNK_M;
+/** Trees found in a block's padded window -> its chunks (padding belongs to the neighbours). Empty chunks are kept so resume knows they are done. */
+function blockChunks(found, bi, bj) {
+  const x0 = bi * BLOCK - PAD, z0 = bj * BLOCK - PAD, buckets = new Map(), out = [];
+  for (const t of found) {
+    const x = x0 + t.x, z = z0 + t.z; if (x < bi * BLOCK || x >= (bi + 1) * BLOCK || z < bj * BLOCK || z >= (bj + 1) * BLOCK) continue;
+    const ci = Math.floor(x / CHUNK_M), cj = Math.floor(z / CHUNK_M), k = `${ci}_${cj}`; (buckets.get(k) || buckets.set(k, []).get(k)).push({ x, z, r: t.r });
+  }
+  for (let a = 0; a < per; a++) for (let b = 0; b < per; b++) { const ci = bi * per + a, cj = bj * per + b; out.push({ ci, cj, a: encodeChunk(buckets.get(`${ci}_${cj}`) || [], ci, cj) }); }
+  return out;
+}
+const blockDone = (bi, bj) => { for (let a = 0; a < per; a++) for (let b = 0; b < per; b++) if (!chunks.has(`${bi * per + a}_${bj * per + b}`)) return false; return true; };
+const NAIP = 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage';
+const opts = () => ({ ndvi: +$('ndvi').value, dark: +$('dark').value, nir: +$('nir').value, rMin: +$('rmin').value });
+const chunks = new Map(); let stop = false, running = false, last = null, fromArrayBuffer = null;
+async function geotiff() { return fromArrayBuffer ??= (await import('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/+esm')).fromArrayBuffer; }
+
+async function fetchBands(bi, bj) {
+  const fab = await geotiff(), plan = planAreaMercator(bi * BLOCK - PAD, bj * BLOCK - PAD, SIZE, NS), t0 = performance.now();
+  const url = NAIP + '?' + new URLSearchParams({ bbox: plan.bbox.join(','), bboxSR: 3857, imageSR: 3857, size: `${plan.cols},${plan.rows}`, format: 'tiff', pixelType: 'U8',
+    renderingRule: JSON.stringify({ rasterFunction: 'None' }), interpolation: 'RSP_BilinearInterpolation', f: 'image' });
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 120000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal }), ct = r.headers.get('content-type') || '';
+    if (!r.ok || !ct.includes('tif')) throw new Error(`HTTP ${r.status} ${ct} ${(await r.text()).slice(0, 100)}`);
+    const img = await (await fab(await r.arrayBuffer())).getImage();
+    if (img.getWidth() !== plan.cols || img.getHeight() !== plan.rows) throw new Error(`unexpected size ${img.getWidth()}x${img.getHeight()}`);
+    const rast = await img.readRasters(); if (rast.length < 4) throw new Error('image has ' + rast.length + ' bands, need 4');
+    return [0, 1, 2, 3].map(b => resampleMercator(Float32Array.from(rast[b]), plan));
+  } catch (e) { e.message += ` (after ${Math.round((performance.now() - t0) / 1000)} s)`; throw e; } finally { clearTimeout(timer); }
+}
+function drawPreview(bands, trees) {
+  const cv = $('cv'); cv.width = cv.height = NS; const g = cv.getContext('2d'), im = g.createImageData(NS, NS);
+  for (let k = 0; k < NS * NS; k++) im.data.set([bands[0][k], bands[1][k], bands[2][k], 255], k * 4);
+  g.putImageData(im, 0, 0); g.strokeStyle = '#ff2a2a'; g.lineWidth = 1.5;
+  for (const t of trees) { g.beginPath(); g.arc(t.x / CELL, t.z / CELL, Math.max(2, t.r / CELL), 0, 7); g.stroke(); }
+}
+function redetect() {
+  if (!last) { log('Run Preview first.', 'bad'); return; }
+  const t0 = performance.now(), trees = detectTrees(last.bands, NS, CELL, opts()), rs = trees.map(t => t.r).sort((a, b) => a - b);
+  drawPreview(last.bands, trees);
+  log(`Detected ${trees.length} trees in ${Math.round(performance.now() - t0)} ms (block ${last.bi},${last.bj}; ${(trees.length / (SIZE * SIZE / 1e4)).toFixed(1)} per hectare). Radius median ${rs.length ? rs[rs.length >> 1].toFixed(1) : 0} m, largest ${rs.length ? rs[rs.length - 1].toFixed(1) : 0} m.`, trees.length ? 'ok' : 'bad');
+}
+$('prev').onclick = async () => {
+  try { const bi = +$('pi').value, bj = +$('pj').value, t0 = performance.now(); log(`Fetching preview block ${bi},${bj}...`);
+    let bands, err; for (let a = 1; a <= 3 && !bands; a++) { try { bands = await fetchBands(bi, bj); } catch (e) { err = e; log(`  attempt ${a} failed: ${e.message}`, 'bad'); await new Promise(r => setTimeout(r, 2000)); } }
+    if (!bands) throw err; last = { bi, bj, bands }; log(`Fetched in ${Math.round((performance.now() - t0) / 1000)} s.`, 'ok'); redetect(); }
+  catch (e) { log('Preview failed: ' + e.message, 'bad'); }
+};
+$('redo').onclick = redetect;
+
+$('go').onclick = async () => {
+  if (running) return; running = true; stop = false;
+  try {
+    const conc = +$('conc').value, o = opts();
+    const bi0 = Math.floor(+$('w').value / BLOCK), bi1 = Math.ceil(+$('e').value / BLOCK) - 1, bj0 = Math.floor(-$('n').value / BLOCK), bj1 = Math.ceil(-$('s').value / BLOCK) - 1, queue = [];
+    for (let bj = bj0; bj <= bj1; bj++) for (let bi = bi0; bi <= bi1; bi++) if (!blockDone(bi, bj)) queue.push([bi, bj]);
+    queue.sort((p, q) => Math.hypot((p[0] + .5) * BLOCK, (p[1] + .5) * BLOCK) - Math.hypot((q[0] + .5) * BLOCK, (q[1] + .5) * BLOCK)); // lodge first
+    const total = queue.length; let done = 0, failed = 0, trees = 0; const t0 = performance.now();
+    log(`${total} blocks to do (${BLOCK} m each), nearest the lodge first. You can Download pack at any time.`); if (!total) { log('Nothing to do.', 'ok'); return; }
+    async function worker() {
+      while (queue.length && !stop) {
+        const [bi, bj] = queue.shift(); let ok = false;
+        for (let a = 1; a <= 3 && !ok && !stop; a++) {
+          try {
+            const list = blockChunks(detectTrees(await fetchBands(bi, bj), NS, CELL, o), bi, bj); let n = 0;
+            for (const c of list) { chunks.set(`${c.ci}_${c.cj}`, c); n += c.a.length / 3; }
+            trees += n; done++; ok = true; log(`block ${bi},${bj}: ${n} trees`);
+          } catch (e) { log(`block ${bi},${bj} attempt ${a} failed: ${e.message}`, 'bad'); await new Promise(r => setTimeout(r, 3000 * 3 ** (a - 1))); }
+        }
+        if (!ok && !stop) failed++;
+        const el = (performance.now() - t0) / 1000, left = (el / Math.max(1, done + failed)) * (total - done - failed) / 60;
+        $('bar').max = total; $('bar').value = done + failed;
+        log(`  ${done}/${total} blocks, ${failed} failed, ${trees} trees, ${Math.round(el)} s, about ${left.toFixed(1)} min left`);
+      }
+    }
+    await Promise.all(Array.from({ length: conc }, worker));
+    log(stop ? 'Stopped. Click Download pack to save what you have, or Start to continue.' : failed ? `Finished with ${failed} failed blocks. Click Start again to retry them, then Download pack.` : 'Done. Click Download pack, then drop the file on the game page.', stop || failed ? 'bad' : 'ok');
+  } catch (e) { log('Error: ' + e.message, 'bad'); } finally { running = false; }
+};
+$('stop').onclick = () => { stop = true; };
+async function pipe(u8, stream) { const w = stream.writable.getWriter(); w.write(u8); w.close(); return new Uint8Array(await new Response(stream.readable).arrayBuffer()); }
+$('dl').onclick = async () => {
+  try { const blob = new Blob([await pipe(buildPack({ lat: ORIGIN.lat, lon: ORIGIN.lon, chunk: CHUNK_M }, [...chunks.values()]), new CompressionStream('gzip'))]);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'meadows-trees-pack.bin.gz'; a.click();
+    log(`Pack saved: ${chunks.size} chunks, ${(blob.size / 1048576).toFixed(1)} MB. Drop it on the game page, then reload the game.`, 'ok'); }
+  catch (e) { log('Download failed: ' + e.message, 'bad'); }
+};
+$('imp').onchange = async e => {
+  try { let u8 = new Uint8Array(await e.target.files[0].arrayBuffer()); if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = await pipe(u8, new DecompressionStream('gzip'));
+    const p = parsePack(u8); p.chunks.forEach(c => chunks.set(`${c.ci}_${c.cj}`, c)); log(`Loaded ${p.chunks.length} chunks. Click Start to continue.`, 'ok'); }
+  catch (er) { log('Load failed: ' + er.message, 'bad'); }
+};
+log(`Origin ${ORIGIN.lat}, ${ORIGIN.lon}. Click Preview first.`);
+</script></body></html>
