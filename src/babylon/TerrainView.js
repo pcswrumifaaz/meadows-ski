@@ -5,12 +5,13 @@ import { N } from "../terrain/tileGeom.js";
 import { CONFIG } from "../core/config.js";
 
 const LEVELS = [
-  { size: 1024, radius: 1500 },
-  { size: 2048, radius: 3500 },
-  { size: 4096, radius: 7000 },
-  { size: 8192, radius: 14000 }
+  { size: 1024, radius: 900 },
+  { size: 2048, radius: 1800 },
+  { size: 4096, radius: 3600 },
+  { size: 8192, radius: 6500 }
 ];
-const Q = N - 1, M = N * N, MAX_ACTIVE = 8;
+// Smaller active footprint for integrated GPUs; preserve the baked tile format.
+const Q = N - 1, M = N * N, MAX_ACTIVE = 3;
 const EDGES = [k => k, k => Q * N + k, k => k * N, k => k * N + Q];
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
