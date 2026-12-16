@@ -1,7 +1,11 @@
 name: Deploy production and Babylon preview
 on:
   push:
-    branches: [main, babylon-prototype]
+    branches: [main]
+  workflow_run:
+    workflows: ["Babylon prototype build"]
+    types: [completed]
+    branches: [babylon-prototype]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   deploy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
