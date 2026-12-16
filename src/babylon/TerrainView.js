@@ -1,6 +1,5 @@
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { fetchTile, counts, storeInfo } from "../terrain/TileSource.js";
 import { N } from "../terrain/tileGeom.js";
 import { CONFIG } from "../core/config.js";
@@ -172,6 +171,7 @@ export class BabylonTerrain {
     data.indices = TOP;
     data.applyToMesh(mesh, true);
     mesh.material = this.material;
+    mesh.useVertexColors = true;
     mesh.position.set(tile.i * tile.size, 0, tile.j * tile.size);
     mesh.receiveShadows = true;
     mesh.isPickable = false;
