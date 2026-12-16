@@ -18,11 +18,11 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// Terrain rows increase toward +Z (south); this index order faces upward in Babylon.
+// Right-handed Babylon scene: reverse the shared grid winding so the terrain's visible side faces the camera from above.
 const TOP = new Uint32Array(Q * Q * 6);
 for (let r = 0, k = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
   const a = r * N + c, d = a + N;
-  TOP.set([a, d, a + 1, a + 1, d, d + 1], k);
+  TOP.set([a, a + 1, d, a + 1, d + 1, d], k);
   k += 6;
 }
 
@@ -203,7 +203,7 @@ export class BabylonTerrain {
     for (let r = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
       if (mask && mask[r * Q + c]) continue;
       const v = r * N + c, d = v + N;
-      indices.push(v, d, v + 1, v + 1, d, d + 1);
+      indices.push(v, v + 1, d, v + 1, d + 1, d);
     }
     EDGES.forEach((edge, e) => {
       for (let k = 0; k < Q; k++) {
