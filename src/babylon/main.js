@@ -7,7 +7,7 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
-import { Color3, Color4, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Axis, Color3, Color4, Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { BabylonTerrain } from "./TerrainView.js";
 import { CONFIG } from "../core/config.js";
 import { autoLoad } from "../core/autoload.js";
@@ -150,9 +150,9 @@ async function start() {
         const crown = Math.max(1.2, data[i + 2] / 10), height = Math.max(6, Math.min(24, crown * 3.5));
         const angle = (Math.imul(i + ci * 31 + cj * 17, 2654435761) >>> 0) / 4294967296 * Math.PI * 2;
         const makeMatrix = (sx, sy, sz, py) => {
-          const m = BABYLON.Matrix.Compose(new BABYLON.Vector3(sx, sy, sz),
-            BABYLON.Quaternion.RotationAxis(BABYLON.Axis.Y, angle),
-            new BABYLON.Vector3(x, y + py, z));
+          const m = Matrix.Compose(new Vector3(sx, sy, sz),
+            Quaternion.RotationAxis(Axis.Y, angle),
+            new Vector3(x, y + py, z));
           return Array.from(m.m);
         };
         treeParts.trunk.push(...makeMatrix(crown * 0.075, height * 0.42, crown * 0.075, height * 0.21));
@@ -176,6 +176,7 @@ async function start() {
   else statusEl.textContent += " Tree pack unavailable; terrain will still render.";
 
   let lastTreeRefresh = 0;
+  let lastTreeCenter = { x: Infinity, z: Infinity };
   let lastTerrainUpdate = 0;
   let fpsTimer = performance.now();
   let frames = 0;
@@ -200,8 +201,9 @@ async function start() {
       terrain.update(camera.position.x, camera.position.z);
       lastTerrainUpdate = now;
     }
-    if (now - lastTreeRefresh > 2500) {
+    if (now - lastTreeRefresh > 2500 && Math.hypot(camera.position.x - lastTreeCenter.x, camera.position.z - lastTreeCenter.z) > 450) {
       treeRefresh();
+      lastTreeCenter = { x: camera.position.x, z: camera.position.z };
       lastTreeRefresh = now;
     }
     camera.speed = slow ? 38 : fast ? 260 : 115;
