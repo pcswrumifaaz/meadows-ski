@@ -51,6 +51,10 @@ async function start() {
   engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.0));
 
   const scene = new Scene(engine);
+  // Match the Three.js project coordinate convention exactly: +X east, +Y up, -Z north.
+  // Babylon defaults to left-handed coordinates, which makes the map orientation disagree
+  // with the existing terrain, tree and lift data. Set this before creating any scene meshes.
+  scene.useRightHandedSystem = true;
   scene.clearColor = new Color4(0.63, 0.77, 0.93, 1);
   scene.fogMode = Scene.FOGMODE_EXP2;
   scene.fogDensity = 0.000012;
