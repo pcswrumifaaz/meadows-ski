@@ -134,6 +134,7 @@ async function start() {
   const midMesh = makeThinTreePart("tree-canopy-mid", needles, 0, 1);
   const topMesh = makeThinTreePart("tree-canopy-top", needles, 0, 1);
   const treeParts = { trunk: [], low: [], mid: [], top: [] };
+  let treesVisible = false;
   const treeRefresh = () => {
     for (const key of Object.keys(treeParts)) treeParts[key] = [];
     if (!treeStore.info.ok) return;
@@ -173,8 +174,11 @@ async function start() {
     upload(lowMesh, treeParts.low);
     upload(midMesh, treeParts.mid);
     upload(topMesh, treeParts.top);
+    treesVisible = treeParts.trunk.length > 0;
   };
-  if (treeStore.info.ok) treeRefresh();
+  // The first pass can happen before terrain tiles arrive, in which case getHeight()
+  // rejects every tree. The render loop retries once terrain is actually available.
+  if (treeStore.info.ok && terrain.tiles.size > 0) treeRefresh();
   else statusEl.textContent += " Tree pack unavailable; terrain will still render.";
 
   let lastTreeRefresh = 0;
@@ -212,6 +216,12 @@ async function start() {
     if (now - lastTerrainUpdate > 300) {
       terrain.update(camera.position.x, camera.position.z);
       lastTerrainUpdate = now;
+    }
+    if (treeStore.info.ok && terrain.tiles.size > 0 && !treesVisible &&
+        now - lastTreeRefresh > 1000 && now - lastCameraMove > 500) {
+      treeRefresh();
+      lastTreeCenter = { x: camera.position.x, z: camera.position.z };
+      lastTreeRefresh = now;
     }
     if (now - lastCameraMove > 1400 && now - lastTreeRefresh > 2500 &&
         Math.hypot(camera.position.x - lastTreeCenter.x, camera.position.z - lastTreeCenter.z) > 450) {
