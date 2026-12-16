@@ -4,7 +4,6 @@ import { Scene } from "@babylonjs/core/scene";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
-import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -84,7 +83,6 @@ async function start() {
   // Disable real-time shadows in this terrain performance prototype.
   // The terrain and tree batches are large; shadow maps were adding a costly
   // extra render pass without contributing enough to justify the frame cost.
-  sun.shadowEnabled = false;
 
   const snow = new PBRMaterial("snow-pbr", scene);
   snow.albedoColor = new Color3(0.91, 0.95, 1.0);
