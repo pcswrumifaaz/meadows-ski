@@ -96,7 +96,6 @@ export class BabylonTerrain {
 
   _load(tile) {
     this.loading.add(tile.key);
-    const started = performance.now();
     fetchTile(tile.l, LEVELS[tile.l].size, tile.i, tile.j).then(heights => {
       this.loading.delete(tile.key);
       this.failed.delete(tile.key);
@@ -148,7 +147,10 @@ export class BabylonTerrain {
       colors[v * 4 + 3] = 1;
     }
 
-    const skirtDepth = Math.max(12, 4 * cell);
+    // Skirts only need to conceal tiny numerical cracks. The previous 4-cell
+    // drop made coarse LOD skirts up to 128 m deep, producing enormous dark
+    // ribbons across the mountain (especially where coarse tiles meet).
+    const skirtDepth = Math.max(2.5, 0.75 * cell);
     EDGES.forEach((edge, e) => {
       for (let k = 0; k < N; k++) {
         const main = edge(k), skirt = M + e * N + k;
