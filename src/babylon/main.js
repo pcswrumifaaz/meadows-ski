@@ -180,6 +180,7 @@ async function start() {
   let frames = 0;
   let fps = 0;
   let lastHud = 0;
+  let hasReportedReady = false;
   let fast = false, slow = false;
   window.addEventListener("keydown", event => {
     if (event.code === "ShiftLeft" || event.code === "ShiftRight") fast = true;
@@ -206,6 +207,10 @@ async function start() {
     }
     camera.speed = slow ? 38 : fast ? 260 : 115;
     scene.render();
+    if (!hasReportedReady) {
+      hasReportedReady = true;
+      window.dispatchEvent(new CustomEvent("meadows:ready"));
+    }
     frames++;
     if (now - fpsTimer >= 1000) {
       fps = Math.round(frames * 1000 / (now - fpsTimer));
