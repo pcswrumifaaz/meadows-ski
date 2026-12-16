@@ -49,7 +49,7 @@ async function makeEngine() {
 async function start() {
   const result = await makeEngine();
   const engine = result.engine;
-  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.25));
+  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.0));
 
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.63, 0.77, 0.93, 1);
@@ -81,12 +81,10 @@ async function start() {
   const sun = new DirectionalLight("sun", new Vector3(-0.48, -0.82, 0.31), scene);
   sun.position = new Vector3(600, 1400, -500);
   sun.intensity = 2.0;
-  const shadows = new ShadowGenerator(1024, sun);
-  shadows.usePercentageCloserFiltering = true;
-  shadows.filteringQuality = ShadowGenerator.QUALITY_LOW;
-  shadows.bias = 0.0002;
-  shadows.normalBias = 0.025;
-  shadows.darkness = 0.22;
+  // Disable real-time shadows in this terrain performance prototype.
+  // The terrain and tree batches are large; shadow maps were adding a costly
+  // extra render pass without contributing enough to justify the frame cost.
+  sun.shadowEnabled = false;
 
   const snow = new PBRMaterial("snow-pbr", scene);
   snow.albedoColor = new Color3(0.91, 0.95, 1.0);
@@ -137,7 +135,7 @@ async function start() {
   const treeRefresh = () => {
     for (const key of Object.keys(treeParts)) treeParts[key] = [];
     if (!treeStore.info.ok) return;
-    const cx = camera.position.x, cz = camera.position.z, radius = 4200;
+    const cx = camera.position.x, cz = camera.position.z, radius = 2400;
     for (const key of treeStore.chunkKeys()) {
       const parts = key.split("_").map(Number), ci = parts[0], cj = parts[1];
       const minX = ci * 256, minZ = cj * 256;
