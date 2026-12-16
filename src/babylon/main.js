@@ -222,9 +222,7 @@ async function start() {
   });
 }
 
-try {
-  await start();
-} catch (error) {
+start().catch(error => {
   console.error("Babylon prototype failed:", error);
   statusEl.textContent = "Renderer startup failed: " + (error && error.message ? error.message : String(error));
-}
+});
