@@ -7,7 +7,8 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
-import { Axis, Color3, Color4, Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Color3, Color4, Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Axis } from "@babylonjs/core/Maths/math.axis";
 import { BabylonTerrain } from "./TerrainView.js";
 import { CONFIG } from "../core/config.js";
 import { autoLoad } from "../core/autoload.js";
@@ -81,7 +82,7 @@ async function start() {
   sun.intensity = 2.0;
   const shadows = new ShadowGenerator(2048, sun);
   shadows.usePercentageCloserFiltering = true;
-  shadows.filteringQuality = ShadowGenerator.QUALITY_HIGH;
+  shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
   shadows.bias = 0.0002;
   shadows.normalBias = 0.025;
   shadows.darkness = 0.22;
@@ -90,7 +91,6 @@ async function start() {
   snow.albedoColor = new Color3(0.91, 0.95, 1.0);
   snow.roughness = 0.96;
   snow.metallic = 0;
-  snow.useVertexColor = true;
   snow.backFaceCulling = true;
 
   const rock = new PBRMaterial("rock-pbr", scene);
