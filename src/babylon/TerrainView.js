@@ -17,10 +17,14 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
+// Keep the upward-facing order for normal calculation. Babylon's default
+// left-handed front-face convention needs the opposite index order for rendering.
 const TOP = new Uint32Array(Q * Q * 6);
+const RENDER_TOP = new Uint32Array(Q * Q * 6);
 for (let r = 0, k = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
   const a = r * N + c, d = a + N;
   TOP.set([a, d, a + 1, a + 1, d, d + 1], k);
+  RENDER_TOP.set([a, a + 1, d, a + 1, d + 1, d], k);
   k += 6;
 }
 
@@ -170,7 +174,7 @@ export class BabylonTerrain {
     data.normals = normals;
     data.uvs = uvs;
     data.colors = colors;
-    data.indices = TOP;
+    data.indices = RENDER_TOP;
     data.applyToMesh(mesh, true);
     mesh.material = this.material;
     mesh.useVertexColors = true;
@@ -201,13 +205,13 @@ export class BabylonTerrain {
     for (let r = 0; r < Q; r++) for (let c = 0; c < Q; c++) {
       if (mask && mask[r * Q + c]) continue;
       const v = r * N + c, d = v + N;
-      indices.push(v, d, v + 1, v + 1, d, d + 1);
+      indices.push(v, v + 1, d, v + 1, d + 1, d);
     }
     EDGES.forEach((edge, e) => {
       for (let k = 0; k < Q; k++) {
         const p = edge(k), q = edge(k + 1), s = M + e * N + k;
-        if (e === 1 || e === 2) indices.push(p, s, q, q, s, s + 1);
-        else indices.push(p, q, s, q, s + 1, s);
+        if (e === 1 || e === 2) indices.push(p, q, s, q, s + 1, s);
+        else indices.push(p, s, q, q, s, s + 1);
       }
     });
     tile.mesh.setIndices(indices, tile.vertexCount, true);
