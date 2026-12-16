@@ -49,7 +49,7 @@ async function makeEngine() {
 async function start() {
   const result = await makeEngine();
   const engine = result.engine;
-  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.5));
+  engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.25));
 
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.63, 0.77, 0.93, 1);
@@ -81,9 +81,9 @@ async function start() {
   const sun = new DirectionalLight("sun", new Vector3(-0.48, -0.82, 0.31), scene);
   sun.position = new Vector3(600, 1400, -500);
   sun.intensity = 2.0;
-  const shadows = new ShadowGenerator(2048, sun);
+  const shadows = new ShadowGenerator(1024, sun);
   shadows.usePercentageCloserFiltering = true;
-  shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+  shadows.filteringQuality = ShadowGenerator.QUALITY_LOW;
   shadows.bias = 0.0002;
   shadows.normalBias = 0.025;
   shadows.darkness = 0.22;
@@ -119,7 +119,8 @@ async function start() {
     mesh.material = material;
     mesh.isPickable = false;
     treeMaterials.push(mesh);
-    shadows.addShadowCaster(mesh);
+    // Tree batches do not cast individual shadows: thousands of shadow casters
+    // were a major GPU cost in the terrain prototype.
     return mesh;
   };
   const bark = new PBRMaterial("bark-pbr", scene);
@@ -136,7 +137,7 @@ async function start() {
   const treeRefresh = () => {
     for (const key of Object.keys(treeParts)) treeParts[key] = [];
     if (!treeStore.info.ok) return;
-    const cx = camera.position.x, cz = camera.position.z, radius = 5500;
+    const cx = camera.position.x, cz = camera.position.z, radius = 4200;
     for (const key of treeStore.chunkKeys()) {
       const parts = key.split("_").map(Number), ci = parts[0], cj = parts[1];
       const minX = ci * 256, minZ = cj * 256;
