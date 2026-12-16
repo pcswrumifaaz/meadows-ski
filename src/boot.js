@@ -8,7 +8,7 @@ const showStartupError = error => {
 
 const params = new URLSearchParams(location.search);
 const useBabylon = params.get("engine") === "babylon";
-const BUILD_VERSION = "BABYLON PREVIEW · 2026.12.16.3";
+const BUILD_VERSION = "BABYLON PREVIEW · 2026.12.16.4";
 
 const engineBadge = document.createElement("div");
 engineBadge.id = "active-renderer-badge";
