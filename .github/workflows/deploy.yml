@@ -1,0 +1,74 @@
+name: Deploy production and Babylon preview
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["Babylon prototype build"]
+    types: [completed]
+    branches: [babylon-prototype]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out production branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: production
+
+      - name: Check out Babylon preview branch
+        uses: actions/checkout@v4
+        with:
+          ref: babylon-prototype
+          path: babylon-prototype
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build production site
+        run: |
+          cd production
+          npm install
+          npm run build
+
+      - name: Copy production site into Pages folder
+        run: |
+          mkdir -p site
+          cp -R production/dist/. site/
+
+      - name: Build Babylon preview
+        run: |
+          cd babylon-prototype
+          npm install
+          npm run build
+
+      - name: Add Babylon preview under its own path
+        run: |
+          mkdir -p site/previews/babylon-prototype
+          cp -R babylon-prototype/dist/. site/previews/babylon-prototype/
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload combined Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
