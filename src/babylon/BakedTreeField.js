@@ -47,6 +47,10 @@ export class TreeField {
     this.rebuilt = 0;
     this.lastUpdate = 0;
     this.lastLodCounts = [0, 0, 0, 0];
+    this.pending = [];
+    this.activeBatch = null;
+    this.lastQueueRefresh = 0;
+    this.lastLodScan = 0;
   }
 
   async _loadModels() {
@@ -96,7 +100,7 @@ export class TreeField {
       if (!Number.isFinite(ci) || !Number.isFinite(cj)) continue;
       const id = ci + "_" + cj;
       this.clusters.set(id, {
-        ci, cj, key, mesh: null, lod: -1, n: 0, level: 99, empty: false
+        ci, cj, key, mesh: null, lod: -1, n: 0, level: 99, empty: false, build: null
       });
     }
   }
@@ -149,83 +153,121 @@ export class TreeField {
     mesh.setBoundingInfo(new BoundingInfo(min, max));
   }
 
-  _buildBatch(batch, wantedLod) {
+  _beginBatch(batch, wantedLod) {
     const data = this.store.getChunk(batch.ci, batch.cj);
     if (!data?.length) { batch.empty = true; return true; }
     const level = this.terrain.levelAt((batch.ci + 0.5) * CH, (batch.cj + 0.5) * CH);
     if (level === undefined) return false;
+    batch.build = {
+      data, level, lod: wantedLod, cursor: 0, count: 0,
+      matrices: new Float32Array((data.length / 3) * 16)
+    };
+    return true;
+  }
 
-    const matrices = new Float32Array((data.length / 3) * 16);
-    const matrix = new Matrix();
-    let count = 0;
-    for (let i = 0; i < data.length; i += 3) {
-      const x = batch.ci * CH + data[i] / 10;
-      const z = batch.cj * CH + data[i + 1] / 10;
-      const transform = this._matrix(x, z, data[i + 2] / 10, wantedLod);
-      if (!transform) continue;
-      transform.copyToArray(matrices, count * 16);
-      count++;
+  _finishBatch(batch) {
+    const build = batch.build;
+    if (!build) return;
+    if (!build.count) {
+      batch.empty = true;
+      batch.n = 0;
+      batch.build = null;
+      return;
     }
-    if (!count) { batch.empty = true; batch.n = 0; return true; }
-
     const source = this.lods[0];
     const mesh = source.clone("forest-chunk-" + batch.key, null, true);
-    if (!mesh) return false;
+    if (!mesh) { batch.build = null; return; }
     mesh.setEnabled(true);
     mesh.isPickable = false;
     mesh.alwaysSelectAsActiveMesh = false;
     mesh.position.set(0, 0, 0);
     mesh.rotationQuaternion = Quaternion.Identity();
     mesh.scaling.set(1, 1, 1);
-    this._applyLod(mesh, wantedLod, batch);
-    mesh.thinInstanceSetBuffer("matrix", matrices.subarray(0, count * 16), 16, true);
-
+    this._applyLod(mesh, build.lod, batch);
+    mesh.thinInstanceSetBuffer("matrix", build.matrices.subarray(0, build.count * 16), 16, true);
     if (batch.mesh) batch.mesh.dispose(false, false);
     batch.mesh = mesh;
-    batch.n = count;
-    batch.level = level;
-    batch.lod = wantedLod;
+    batch.n = build.count;
+    batch.level = build.level;
+    batch.lod = build.lod;
     batch.empty = false;
-    this.builtTrees += count;
+    batch.build = null;
+    this.builtTrees += build.count;
     this.rebuilt++;
-    return true;
+  }
+
+  _refreshQueue(cam) {
+    const pending = [];
+    for (const batch of this.clusters.values()) {
+      if (batch.mesh || batch.empty || batch.build) continue;
+      if (this.terrain.levelAt((batch.ci + 0.5) * CH, (batch.cj + 0.5) * CH) === undefined) continue;
+      pending.push({ batch, distance: this._distance(batch, cam) });
+    }
+    pending.sort((a, b) => a.distance - b.distance);
+    this.pending = pending;
+    this.queueCamera = cam.clone();
+    this.lastQueueRefresh = performance.now();
   }
 
   update(now = performance.now()) {
-    if (!this.loaded || now - this.lastUpdate < 16) return;
-    this.lastUpdate = now;
-    const cam = this.camera.position;
-    const pending = [], refinements = [];
-    for (const batch of this.clusters.values()) {
-      const distance = this._distance(batch, cam);
-      if (!batch.mesh && !batch.empty) {
-        if (this.terrain.levelAt((batch.ci + 0.5) * CH, (batch.cj + 0.5) * CH) !== undefined) {
-          pending.push({ batch, distance });
+    if (!this.loaded) return;
+    // Camera position is read-only. Queue ranking is refreshed infrequently so
+    // forest streaming never performs a full sort every render frame.
+    if (!this.lastQueueRefresh || now - this.lastQueueRefresh > 400) {
+      this._refreshQueue(this.camera.position);
+    }
+
+    // Start at most one nearest chunk at a time.
+    if (!this.activeBatch) {
+      while (this.pending?.length) {
+        const next = this.pending.shift();
+        if (!next.batch.mesh && !next.batch.empty &&
+            this._beginBatch(next.batch, this._lodFor(next.distance, -1))) {
+          this.activeBatch = next.batch;
+          break;
         }
-        continue;
-      }
-      if (!batch.mesh) continue;
-      const level = this.terrain.levelAt((batch.ci + 0.5) * CH, (batch.cj + 0.5) * CH);
-      if (level !== undefined && level < batch.level) refinements.push({ batch, distance });
-      const lod = this._lodFor(distance, batch.lod);
-      if (lod !== batch.lod) {
-        // LOD transitions only swap shared geometry/material. Never rebuild instance matrices.
-        this._applyLod(batch.mesh, lod, batch);
-        batch.lod = lod;
       }
     }
 
-    pending.sort((a, b) => a.distance - b.distance);
-    refinements.sort((a, b) => a.distance - b.distance);
-    let budget = CLUSTERS_PER_UPDATE;
-    for (const item of pending) {
-      if (budget <= 0) break;
-      const lod = this._lodFor(item.distance, -1);
-      if (this._buildBatch(item.batch, lod)) budget--;
+    // Hard CPU budget: do a small slice, yield back to the render loop,
+    // and resume next frame. Never move or write to the camera.
+    const build = this.activeBatch?.build;
+    if (build) {
+      const deadline = performance.now() + 1.25;
+      const maxTreesPerSlice = 160;
+      let processed = 0;
+      while (build.cursor < build.data.length && processed < maxTreesPerSlice && performance.now() < deadline) {
+        const i = build.cursor;
+        const x = this.activeBatch.ci * CH + build.data[i] / 10;
+        const z = this.activeBatch.cj * CH + build.data[i + 1] / 10;
+        const transform = this._matrix(x, z, build.data[i + 2] / 10, build.lod);
+        if (transform) {
+          transform.copyToArray(build.matrices, build.count * 16);
+          build.count++;
+        }
+        build.cursor += 3;
+        processed++;
+      }
+      if (build.cursor >= build.data.length) {
+        this._finishBatch(this.activeBatch);
+        this.activeBatch = null;
+      }
     }
-    for (const item of refinements) {
-      if (budget <= 0) break;
-      if (this._buildBatch(item.batch, item.batch.lod)) budget--;
+
+    // LOD changes only swap geometry/material on existing thin instances.
+    // A modest scan cadence avoids doing work proportional to all chunks each frame.
+    if (!this.lastLodScan || now - this.lastLodScan > 250) {
+      this.lastLodScan = now;
+      const cam = this.camera.position.clone();
+      for (const batch of this.clusters.values()) {
+        if (!batch.mesh) continue;
+        const distance = this._distance(batch, cam);
+        const lod = this._lodFor(distance, batch.lod);
+        if (lod !== batch.lod) {
+          this._applyLod(batch.mesh, lod, batch);
+          batch.lod = lod;
+        }
+      }
     }
   }
 
