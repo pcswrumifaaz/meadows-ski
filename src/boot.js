@@ -2,38 +2,16 @@ const showStartupError = error => {
   console.error("Application startup failed:", error);
   const message = document.createElement("pre");
   message.style.cssText = "position:fixed;inset:20px;padding:18px;background:#182432;color:#fff;white-space:pre-wrap;z-index:9999";
-  message.textContent = "Application startup failed: " + (error?.message || String(error));
+  message.textContent = "Application startup failed: " + (error?.stack || error?.message || String(error));
   document.body.appendChild(message);
+  window.dispatchEvent(new CustomEvent("meadows:error", { detail: error?.message || String(error) }));
 };
 
-const params = new URLSearchParams(location.search);
-const useThree = params.get("engine") === "three";
-const BUILD_VERSION = "MEADOWS BABYLON · BUILD 43";
+const badge = document.createElement("div");
+badge.textContent = "MEADOWS BABYLON · BUILD 44 · STARTING";
+badge.style.cssText = "position:fixed;z-index:1000;top:12px;right:12px;padding:8px 11px;border-radius:8px;background:#17283bdc;color:white;font:700 10px system-ui;letter-spacing:.06em;pointer-events:none";
+document.body.appendChild(badge);
+window.addEventListener("meadows:ready", () => { badge.textContent = "MEADOWS BABYLON · BUILD 44 · READY"; });
+window.addEventListener("meadows:error", e => { badge.textContent = "MEADOWS BABYLON · BUILD 44 · ERROR"; badge.title = e.detail || "Startup failed"; });
 
-const engineBadge = document.createElement("div");
-engineBadge.id = "active-renderer-badge";
-const badgeName = useThree ? "THREE.JS · LEGACY REFERENCE" : BUILD_VERSION;
-engineBadge.textContent = badgeName + " · STARTING";
-engineBadge.style.cssText = [
-  "position:fixed","z-index:1000","top:14px","right:14px","padding:9px 13px",
-  "border:1px solid rgba(255,255,255,.35)","border-radius:10px",
-  "background:rgba(15,35,52,.92)","box-shadow:0 5px 22px rgba(0,0,0,.28)",
-  "color:#fff","font:800 11px/1.35 system-ui,sans-serif","letter-spacing:.06em",
-  "pointer-events:none","backdrop-filter:blur(12px)","max-width:calc(100vw - 28px)"
-].join(";");
-document.body.appendChild(engineBadge);
-window.addEventListener("meadows:ready", () => {
-  engineBadge.textContent = badgeName + " · READY";
-  engineBadge.style.borderColor = "rgba(100,220,150,.8)";
-});
-window.addEventListener("meadows:error", event => {
-  engineBadge.textContent = badgeName + " · ERROR";
-  engineBadge.style.borderColor = "rgba(255,110,110,.9)";
-  engineBadge.title = event.detail || "Startup failed";
-});
-
-if (!useThree) {
-  import("./babylon/main.js").catch(showStartupError);
-} else {
-  import("./main.js").catch(showStartupError);
-}
+import("./babylon/rebuild/main.js").catch(showStartupError);

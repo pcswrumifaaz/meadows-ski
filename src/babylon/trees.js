@@ -76,7 +76,7 @@ const bboxFor = () => {
   const dLat = 0.042, dLon = dLat / Math.cos(ORIGIN.lat * Math.PI / 180);
   return { south: ORIGIN.lat - dLat, west: ORIGIN.lon - dLon, north: ORIGIN.lat + dLat, east: ORIGIN.lon + dLon };
 };
-async function fetchOsm() {
+export async function fetchOsm() {
   const box = bboxFor();
   const key = `${box.south.toFixed(4)},${box.west.toFixed(4)},${box.north.toFixed(4)},${box.east.toFixed(4)}`;
   try {
