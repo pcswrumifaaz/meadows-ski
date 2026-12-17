@@ -2,7 +2,7 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { createWorldScene } from "./Scene.js";
 import { createWorldCamera } from "./Camera.js";
 import { WorldTerrain } from "./Terrain.js";
-import { WorldTrees } from "./Trees.js";
+import { createTreeSystem } from "../trees.js";
 
 const canvas = document.createElement("canvas");
 canvas.id = "babylon-world";
@@ -28,7 +28,7 @@ async function start() {
   const scene = createWorldScene(engine);
   const camera = createWorldCamera(scene, canvas);
   const terrain = new WorldTerrain(scene);
-  const trees = new WorldTrees(scene, terrain, camera, import.meta.env.BASE_URL || "./");
+  const trees = createTreeSystem(scene, terrain, camera);
 
   let lastTerrainUpdate = 0;
   let lastStatsUpdate = 0;
@@ -40,8 +40,8 @@ async function start() {
   // present and falls back to AWS terrain tiles when it is not.
   status.textContent = "Babylon WebGL · loading nearby terrain tiles";
   terrain.update(camera.position.x, camera.position.z);
-  trees.load().then(message => {
-    status.textContent = "Terrain streaming · " + message;
+  trees.load().then(result => {
+    status.textContent = result?.message || "OpenStreetMap natural=wood loaded";
     treeLoadStarted = true;
   }).catch(error => {
     console.error("Tree loading failed:", error);
