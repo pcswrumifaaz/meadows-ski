@@ -1,6 +1,7 @@
 import "@babylonjs/loaders/glTF";
 import { SceneLoader } from "@babylonjs/core/Loading/sceneLoader";
-import { Matrix, Quaternion, Vector3, Axis } from "@babylonjs/core/Maths/math.vector";
+import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Axis } from "@babylonjs/core/Maths/math.axis";
 
 const ORIGIN = { lat: 45.3318, lon: -121.6650 };
 const LOD_FILES = [
