@@ -59,7 +59,7 @@ export function despike(h, n, T) {
   return cnt;
 }
 
-// ---- Web Mercator requests (native projection of the USGS aerial imagery server; much faster than asking it to reproject) ----
+// ---- Web Mercator request grid: compensate for projection scale so output samples are square on the ground ----
 const R_EARTH = 6378137, mercX = lon => lon * Math.PI / 180 * R_EARTH, mercY = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * R_EARTH;
 
 /** Plan a Web Mercator request for a world area: square pixels in map units, ground pixel = size/(n-1) meters. */
