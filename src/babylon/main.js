@@ -15,7 +15,8 @@ import { BabylonTerrain } from "./TerrainView.js";
 import { CONFIG } from "../core/config.js";
 import { autoLoad } from "../core/autoload.js";
 import * as bakedStore from "../terrain/BakedStore.js";
-import { OsmTreeField } from "../vegetation/OsmTreeField.js";
+import { TreeField } from "./BakedTreeField.js";
+import * as treeStore from "../vegetation/TreeStore.js";
 
 const canvas = document.createElement("canvas");
 canvas.id = "babylon-canvas";
@@ -167,21 +168,18 @@ async function start() {
   const base = (import.meta.env.BASE_URL || "./") + "data/";
   const bases = [base, CONFIG.dataUrl].filter(Boolean);
   statusEl.textContent = "Loading baked terrain…";
-  await autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }], message => { statusEl.textContent = message; });
+  await autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }, { name: "trees", store: treeStore, file: "meadows-trees-pack.bin.gz", bases }], message => { statusEl.textContent = message; });
 
   terrain.update(camera.position.x, camera.position.z, true);
 
   // OpenStreetMap tree placement + four GLB detail levels. OSM data is cached locally;
   // terrain packs live under data/, while tree GLBs are served from public/assets/.
-  const treeField = new OsmTreeField(scene, terrain, camera, { base: import.meta.env.BASE_URL || "./" });
-  let treeLoadState = "Fetching OpenStreetMap tree data…";
-  treeField.load().then(result => {
-    treeLoadState = result.message;
-    statusEl.textContent = "Renderer: " + result.engine + " · " + treeLoadState;
+  const treeField = new TreeField(scene, terrain, camera, treeStore, { base: import.meta.env.BASE_URL || "./" });
+  treeField.load().then(message => {
+    statusEl.textContent = "Renderer: " + result.label + " · " + message;
   }).catch(error => {
-    console.error("OSM tree field failed:", error);
-    treeLoadState = "Trees unavailable: " + (error?.message || String(error));
-    statusEl.textContent = treeLoadState;
+    console.error("Baked tree field failed:", error);
+    statusEl.textContent = "Trees unavailable: " + (error?.message || String(error));
   });
 
   let lastCameraMove = performance.now();
