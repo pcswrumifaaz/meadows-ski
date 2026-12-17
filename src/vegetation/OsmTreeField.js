@@ -204,6 +204,7 @@ export class OsmTreeField {
     this.sourceName = "not loaded";
     this.rendered = 0;
     this._loadPromise = null;
+    this.batchMeshes = [];
   }
 
   async _loadModels() {
@@ -232,6 +233,62 @@ export class OsmTreeField {
       tree.thinInstanceCount = 0;
       this.lods.push([tree]);
     }
+
+    // Match base material colors across LODs to avoid visible color popping.
+    const referenceMaterial = this.lods[3]?.[0]?.material;
+    const referenceSlots = referenceMaterial?.subMaterials || (referenceMaterial ? [referenceMaterial] : []);
+    for (let level = 0; level < 3; level++) {
+      const material = this.lods[level]?.[0]?.material;
+      const slots = material?.subMaterials || (material ? [material] : []);
+      for (let i = 0; i < Math.min(slots.length, referenceSlots.length); i++) {
+        const target = slots[i], reference = referenceSlots[i];
+        if (target.albedoColor && reference.albedoColor) target.albedoColor.copyFrom(reference.albedoColor);
+        if (target.diffuseColor && reference.diffuseColor) target.diffuseColor.copyFrom(reference.diffuseColor);
+        if (target.specularColor && reference.specularColor) target.specularColor.copyFrom(reference.specularColor);
+        if ("roughness" in target && "roughness" in reference) target.roughness = reference.roughness;
+        if ("metallic" in target && "metallic" in reference) target.metallic = reference.metallic;
+      }
+    }
+  }
+
+  _yieldFrame() {
+    return new Promise(resolve => requestAnimationFrame(() => resolve()));
+  }
+
+  _treeMatrix(point, lod) {
+    const source = this.lods[lod]?.[0];
+    if (!source) return null;
+    const y = this.terrain.getHeight(point.x, point.z);
+    if (y === undefined) return null;
+    const bounds = source.getBoundingInfo().boundingBox;
+    const modelHeight = Math.max(0.001, bounds.maximum.y - bounds.minimum.y);
+    const desiredHeight = point.h * (0.88 + hash(point.x, point.z, 17) * 0.24);
+    const scale = desiredHeight / modelHeight;
+    const angle = hash(point.x, point.z, 31) * Math.PI * 2;
+    return Matrix.Compose(
+      new Vector3(scale, scale, scale),
+      Quaternion.RotationAxis(Axis.Y, angle),
+      new Vector3(point.x, y - bounds.minimum.y * scale, point.z)
+    );
+  }
+
+  _makeBatchMesh(points, lod, name) {
+    const source = this.lods[lod]?.[0];
+    if (!source) return null;
+    const matrices = [];
+    for (const point of points) {
+      const matrix = this._treeMatrix(point, lod);
+      if (matrix) matrices.push(...matrix.m);
+    }
+    if (!matrices.length) return null;
+    const mesh = source.clone(name, null, true);
+    if (!mesh) return null;
+    mesh.name = name;
+    mesh.isPickable = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.setEnabled(true);
+    mesh.thinInstanceSetBuffer("matrix", new Float32Array(matrices), 16, true);
+    return mesh;
   }
 
   async load() {
@@ -239,80 +296,73 @@ export class OsmTreeField {
     this._loadPromise = (async () => {
       this.message = "Loading four GLB tree LODs…";
       await this._loadModels();
+
+      // Keep source meshes hidden; visible forest batches share their geometry/materials.
+      for (const models of this.lods) for (const mesh of models) mesh.setEnabled(false);
+
       this.message = "Querying OpenStreetMap tree and woodland data…";
       const result = await fetchOsm();
       this.points = result.points;
       this.sourceName = result.source;
+
+      // Phase 1: establish the entire forest using only the smallest LOD.
+      // Each batch is submitted on its own frame so the browser never creates
+      // hundreds of thousands of instances in one synchronous burst.
+      const visiblePoints = this.points.filter(point =>
+        Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z) <= 2450
+      );
+      const batchSize = 1200;
+      const batches = [];
+      for (let i = 0; i < visiblePoints.length; i += batchSize) {
+        const points = visiblePoints.slice(i, i + batchSize);
+        const mesh = this._makeBatchMesh(points, 3, "forest-base-" + batches.length);
+        batches.push({ points, mesh });
+        if (mesh) this.rendered += mesh.thinInstanceCount;
+        this.message = `Building low-detail forest · ${Math.min(i + batchSize, visiblePoints.length).toLocaleString()} / ${visiblePoints.length.toLocaleString()}`;
+        await this._yieldFrame();
+      }
+      this.batchMeshes = batches;
+
+      // Phase 2: replace each low-detail batch with distance-appropriate LODs.
+      // Only one batch is rebuilt at a time, keeping temporary duplicate geometry bounded.
+      for (let index = 0; index < batches.length; index++) {
+        const batch = batches[index];
+        const byLod = [[], [], [], []];
+        for (const point of batch.points) {
+          const distance = Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z);
+          const lod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
+          byLod[lod].push(point);
+        }
+        const replacements = [];
+        for (let lod = 0; lod < 4; lod++) {
+          if (!byLod[lod].length) continue;
+          const mesh = this._makeBatchMesh(byLod[lod], lod, `forest-lod${lod}-${index}`);
+          if (mesh) replacements.push(mesh);
+        }
+        if (batch.mesh) batch.mesh.dispose(false, true);
+        batch.mesh = null;
+        batch.detailMeshes = replacements;
+        this.message = `Refining forest LODs · ${(index + 1).toLocaleString()} / ${batches.length.toLocaleString()} batches`;
+        await this._yieldFrame();
+      }
+
       this.ready = true;
-      this._rebuild();
-      this.message = `${this.points.length.toLocaleString()} mapped/generated woodland trees · ${this.sourceName} · © OpenStreetMap contributors`;
+      this.rendered = batches.reduce((total, batch) =>
+        total + (batch.detailMeshes || []).reduce((n, mesh) => n + mesh.thinInstanceCount, 0), 0);
+      this.message = `${this.rendered.toLocaleString()} progressive woodland instances · ${this.sourceName} · © OpenStreetMap contributors`;
       return { message: this.message, engine: "Babylon.js" };
     })();
     return this._loadPromise;
   }
 
   _rebuild() {
-    if (!this.ready || !this.terrain.tiles.size) return;
-    const groups = this.lods.map(models => models.map(() => []));
-    const cam = this.camera.position;
-    let count = 0;
-    for (let i = 0; i < this.points.length; i++) {
-      const p = this.points[i];
-      if (Math.hypot(p.x - cam.x, p.z - cam.z) > 2450) continue;
-      const y = this.terrain.getHeight(p.x, p.z);
-      if (y === undefined) continue;
-      const distance = Math.hypot(p.x - cam.x, p.z - cam.z);
-      const requestedLod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
-      // Some GLBs may contain no renderable meshes at a particular detail level.
-      // Fall back to the nearest available LOD instead of indexing an empty array.
-      let lod = requestedLod;
-      if (!this.lods[lod]?.length) {
-        const available = this.lods
-          .map((models, index) => models?.length ? index : -1)
-          .filter(index => index >= 0);
-        if (!available.length) continue;
-        lod = available.reduce((best, index) =>
-          Math.abs(index - requestedLod) < Math.abs(best - requestedLod) ? index : best
-        , available[0]);
-      }
-      const models = this.lods[lod];
-      const modelCount = models.length;
-      const variant = Math.min(modelCount - 1, Math.floor(hash(p.x, p.z, 23) * modelCount));
-      const source = models[variant];
-      if (!source || typeof source.getBoundingInfo !== "function") continue;
-      const bounds = source.getBoundingInfo().boundingBox;
-      const modelHeight = Math.max(0.001, bounds.maximum.y - bounds.minimum.y);
-      const desiredHeight = p.h * (0.88 + hash(p.x, p.z, 17) * 0.24);
-      const scale = desiredHeight / modelHeight;
-      const angle = hash(p.x, p.z, 31) * Math.PI * 2;
-      const matrix = Matrix.Compose(
-        new Vector3(scale, scale, scale),
-        Quaternion.RotationAxis(Axis.Y, angle),
-        new Vector3(p.x, y - bounds.minimum.y * scale, p.z)
-      );
-      groups[lod][variant].push(...matrix.m);
-      count++;
-    }
-    for (let lod = 0; lod < this.lods.length; lod++) {
-      for (let variant = 0; variant < this.lods[lod].length; variant++) {
-        const mesh = this.lods[lod][variant];
-        const values = groups[lod][variant];
-        if (values.length) mesh.thinInstanceSetBuffer("matrix", new Float32Array(values), 16, true);
-        else mesh.thinInstanceCount = 0;
-        mesh.setEnabled(true);
-      }
-    }
-    this.rendered = count;
-    this.lastBuild = performance.now();
-    this.lastCamera.copyFrom(cam);
+    // Forest batches are built progressively during load; never perform a full
+    // synchronous rebuild from the render loop.
   }
 
   update(now, lastCameraMove) {
-    if (!this.ready || !this.terrain.tiles.size) return;
-    const moved = Vector3.DistanceSquared(this.camera.position, this.lastCamera) > 360000;
-    if (now - lastCameraMove > 1100 && (this.lastBuild === 0 || moved) && now - this.lastBuild > 900) {
-      this._rebuild();
-    }
+    // LODs are assigned during the progressive detail pass. Avoid triggering
+    // a monolithic rebuild while the camera moves.
   }
 
   stats() {
