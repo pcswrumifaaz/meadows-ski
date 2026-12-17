@@ -5,7 +5,7 @@ import { TILE_M, buildPack, parsePack } from './bakedFormat.js';
 
 let dbp;
 const open = () => dbp ??= new Promise((res, rej) => {
-  const r = indexedDB.open('meadows-baked', 1);
+  const r = indexedDB.open('meadows-lidar-1m', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('tiles');
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
 });
