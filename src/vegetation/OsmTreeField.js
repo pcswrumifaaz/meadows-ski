@@ -12,9 +12,8 @@ const LOD_FILES = [
   "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
-const CACHE_KEY = "meadows-osm-natural-wood-v5";
+const CACHE_KEY = "meadows-osm-natural-wood-v6-one-tree-per-area";
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const MAX_TREES = 650000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hash = (a, b, c = 0) => {
   let x = (Math.imul(Math.floor(a * 1000), 73856093) ^
@@ -121,51 +120,59 @@ async function fetchOsm() {
     }
   }
 
-  // Fill mapped natural=wood zones at forest density. Process polygons nearest
-  // the resort first so the safety cap never starves the playable area.
-  // Keep every generated point; do not globally stride/thin the woodland grid.
-  polygons.sort((a, b) => {
-    const center = polygon => {
-      const ring = polygon.outer;
-      let lat = 0, lon = 0;
-      for (const p of ring) { lat += p.lat; lon += p.lon; }
-      return toLocal(lat / ring.length, lon / ring.length);
-    };
-    const pa = center(a), pb = center(b);
-    return Math.hypot(pa.x, pa.z) - Math.hypot(pb.x, pb.z);
-  });
+  // Diagnostic mode: place exactly one tree inside each mapped natural=wood polygon.
+  // Try the polygon's vertex-average and bounding-box center first, then scan a
+  // small grid for an interior point when the polygon is concave or irregular.
   const points = [];
-  const spacing = 2.8;
-  const latStep = spacing / 110540;
-  const lonStep = spacing / (111320 * Math.cos(ORIGIN.lat * Math.PI / 180));
   for (let pi = 0; pi < polygons.length; pi++) {
-    const polygon = polygons[pi], ring = polygon.outer;
-    const lats = ring.map(p => p.lat), lons = ring.map(p => p.lon);
-    const minLat = Math.min(...lats), maxLat = Math.max(...lats);
-    const minLon = Math.min(...lons), maxLon = Math.max(...lons);
-    const r0 = Math.floor(minLat / latStep), r1 = Math.ceil(maxLat / latStep);
-    const c0 = Math.floor(minLon / lonStep), c1 = Math.ceil(maxLon / lonStep);
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const lat = (r + 0.5 + hash(r, c, pi) * 0.25) * latStep;
-        const lon = (c + 0.5 + hash(c, r, pi + 1) * 0.25) * lonStep;
-        if (!insideWoodland(lat, lon, polygon)) continue;
-        const p = toLocal(lat, lon);
-        points.push({ x: p.x, z: p.z, h: 12 + hash(r, c, pi + 2) * 14 });
-        if (points.length >= MAX_TREES) break;
-      }
-      if (points.length >= MAX_TREES) break;
+    const polygon = polygons[pi];
+    const ring = polygon.outer;
+    const vertices = ring.length > 1 ? ring.slice(0, -1) : ring;
+    if (!vertices.length) continue;
+
+    let latSum = 0, lonSum = 0;
+    let minLat = Infinity, maxLat = -Infinity;
+    let minLon = Infinity, maxLon = -Infinity;
+    for (const p of vertices) {
+      latSum += p.lat;
+      lonSum += p.lon;
+      minLat = Math.min(minLat, p.lat);
+      maxLat = Math.max(maxLat, p.lat);
+      minLon = Math.min(minLon, p.lon);
+      maxLon = Math.max(maxLon, p.lon);
     }
-    if (points.length >= MAX_TREES) break;
+
+    const candidates = [
+      { lat: latSum / vertices.length, lon: lonSum / vertices.length },
+      { lat: (minLat + maxLat) * 0.5, lon: (minLon + maxLon) * 0.5 }
+    ];
+    let chosen = candidates.find(p => insideWoodland(p.lat, p.lon, polygon));
+
+    if (!chosen) {
+      // Find a point inside concave polygons and avoid relation inner rings.
+      const divisions = 48;
+      for (let row = 0; row < divisions && !chosen; row++) {
+        const lat = minLat + (row + 0.5) / divisions * (maxLat - minLat);
+        for (let col = 0; col < divisions; col++) {
+          const lon = minLon + (col + 0.5) / divisions * (maxLon - minLon);
+          if (insideWoodland(lat, lon, polygon)) {
+            chosen = { lat, lon };
+            break;
+          }
+        }
+      }
+    }
+
+    if (!chosen) continue;
+    const local = toLocal(chosen.lat, chosen.lon);
+    points.push({
+      x: local.x,
+      z: local.z,
+      h: 12 + hash(local.x, local.z, pi) * 14
+    });
   }
-  // Deduplicate overlaps between mapped tree nodes/rows and filled woodland.
-  const seen = new Set(), unique = [];
-  for (const p of points) {
-    const key = Math.round(p.x / 3) + "_" + Math.round(p.z / 3);
-    if (seen.has(key)) continue;
-    seen.add(key); unique.push(p);
-    if (unique.length >= MAX_TREES) break;
-  }
+
+  const unique = points;
   try { localStorage.setItem(CACHE_KEY, JSON.stringify({ key, saved: Date.now(), points: unique })); } catch {}
   return { points: unique, source: "OpenStreetMap natural=wood" };
 }
