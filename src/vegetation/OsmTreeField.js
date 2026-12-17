@@ -208,8 +208,9 @@ export class OsmTreeField {
 
   async _loadModels() {
     for (let level = 0; level < LOD_FILES.length; level++) {
-      const url = this.base + LOD_FILES[level];
-      const imported = await SceneLoader.ImportMeshAsync(null, "", url, this.scene);
+      // Pass the asset directory as rootUrl and the GLB path as sceneFilename.
+      // Keeping these separate avoids Safari URL parsing failures from an empty root URL.
+      const imported = await SceneLoader.ImportMeshAsync(null, this.base, LOD_FILES[level], this.scene);
       const meshes = imported.meshes.filter(mesh => mesh.getTotalVertices?.() > 0);
       if (!meshes.length) throw new Error("No renderable tree meshes in " + LOD_FILES[level]);
 
