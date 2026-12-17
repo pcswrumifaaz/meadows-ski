@@ -1,4 +1,4 @@
-// Browser storage (IndexedDB) for baked 4 m terrain tiles (1024 m grid). Shared by the bake tool and the game (same origin).
+// Browser storage (IndexedDB) for DOGAMI LiDAR-derived 1 m terrain tiles (256 m grid). Shared by the bake tool and game.
 // Tiles are tied to the origin in config.js, which is recorded and checked. The whole store is held in memory once loaded.
 import { CONFIG } from '../core/config.js';
 import { TILE_M, buildPack, parsePack } from './bakedFormat.js';
