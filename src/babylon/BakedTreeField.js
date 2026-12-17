@@ -120,7 +120,7 @@ export class TreeField {
   }
 
   _matrix(x, z, radius, lod) {
-    const source = this.lods[lod];
+    const source = this.lods[0]; // All LODs share one transform; only the source geometry changes.
     const y = this.terrain.getHeight(x, z);
     if (y === undefined) return null;
     const bounds = source.getBoundingInfo().boundingBox;
@@ -137,6 +137,16 @@ export class TreeField {
       rotation,
       new Vector3(x, y - bounds.minimum.y * sy, z)
     );
+  }
+
+  _applyLod(mesh, lod, batch) {
+    const source = this.lods[lod];
+    if (!source) return;
+    if (source.geometry) source.geometry.applyToMesh(mesh);
+    mesh.material = source.material;
+    const min = new Vector3(batch.ci * CH - 12, -100, batch.cj * CH - 12);
+    const max = new Vector3((batch.ci + 1) * CH + 12, 250, (batch.cj + 1) * CH + 12);
+    mesh.setBoundingInfo(new BoundingInfo(min, max));
   }
 
   _buildBatch(batch, wantedLod) {
@@ -158,8 +168,8 @@ export class TreeField {
     }
     if (!count) { batch.empty = true; batch.n = 0; return true; }
 
-    const source = this.lods[wantedLod];
-    const mesh = source.clone("forest-chunk-" + batch.key + "-lod" + wantedLod, null, true);
+    const source = this.lods[0];
+    const mesh = source.clone("forest-chunk-" + batch.key, null, true);
     if (!mesh) return false;
     mesh.setEnabled(true);
     mesh.isPickable = false;
@@ -167,10 +177,8 @@ export class TreeField {
     mesh.position.set(0, 0, 0);
     mesh.rotationQuaternion = Quaternion.Identity();
     mesh.scaling.set(1, 1, 1);
+    this._applyLod(mesh, wantedLod, batch);
     mesh.thinInstanceSetBuffer("matrix", matrices.subarray(0, count * 16), 16, true);
-    const min = new Vector3(batch.ci * CH - 12, -100, batch.cj * CH - 12);
-    const max = new Vector3((batch.ci + 1) * CH + 12, 250, (batch.cj + 1) * CH + 12);
-    mesh.setBoundingInfo(new BoundingInfo(min, max));
 
     if (batch.mesh) batch.mesh.dispose(false, false);
     batch.mesh = mesh;
@@ -184,7 +192,7 @@ export class TreeField {
   }
 
   update(now = performance.now()) {
-    if (!this.loaded || now - this.lastUpdate < 100) return;
+    if (!this.loaded || now - this.lastUpdate < 16) return;
     this.lastUpdate = now;
     const cam = this.camera.position;
     const pending = [], refinements = [];
@@ -200,7 +208,11 @@ export class TreeField {
       const level = this.terrain.levelAt((batch.ci + 0.5) * CH, (batch.cj + 0.5) * CH);
       if (level !== undefined && level < batch.level) refinements.push({ batch, distance });
       const lod = this._lodFor(distance, batch.lod);
-      if (lod !== batch.lod) refinements.push({ batch, distance, lod });
+      if (lod !== batch.lod) {
+        // LOD transitions only swap shared geometry/material. Never rebuild instance matrices.
+        this._applyLod(batch.mesh, lod, batch);
+        batch.lod = lod;
+      }
     }
 
     pending.sort((a, b) => a.distance - b.distance);
@@ -213,8 +225,7 @@ export class TreeField {
     }
     for (const item of refinements) {
       if (budget <= 0) break;
-      const lod = item.lod ?? this._lodFor(item.distance, item.batch.lod);
-      if (this._buildBatch(item.batch, lod)) budget--;
+      if (this._buildBatch(item.batch, item.batch.lod)) budget--;
     }
   }
 
