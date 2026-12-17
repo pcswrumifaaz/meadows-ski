@@ -5,10 +5,10 @@ import { Axis } from "@babylonjs/core/Maths/math.axis";
 
 const ORIGIN = { lat: 45.3318, lon: -121.6650 };
 const LOD_FILES = [
-  "meadows_trees_lod0.glb",
-  "meadows_trees_lod1.glb",
-  "meadows_trees_lod2.glb",
-  "meadows_trees_lod3.glb"
+  "assets/meadows_trees_lod0.glb",
+  "assets/meadows_trees_lod1.glb",
+  "assets/meadows_trees_lod2.glb",
+  "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
 const CACHE_KEY = "meadows-osm-trees-v1";
