@@ -1,8 +1,9 @@
 import "@babylonjs/loaders/glTF";
 import { SceneLoader } from "@babylonjs/core/Loading/sceneLoader";
 import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
-import { Mesh } from "@babylonjs/core/Meshes/mesh";
-import { Axis } from "@babylonjs/core/Maths/math.axis";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
 
 const ORIGIN = { lat: 45.3318, lon: -121.6650 };
 const LOD_FILES = [
@@ -229,106 +230,98 @@ export class OsmTreeField {
   }
 
   async _loadModels() {
-    for (let level = 0; level < LOD_FILES.length; level++) {
-      // Pass the asset directory as rootUrl and the GLB path as sceneFilename.
-      // Keeping these separate avoids Safari URL parsing failures from an empty root URL.
-      const imported = await SceneLoader.ImportMeshAsync(null, this.base, LOD_FILES[level], this.scene);
-      const meshes = imported.meshes.filter(mesh => mesh.getTotalVertices?.() > 0);
-      if (!meshes.length) throw new Error("No renderable tree meshes in " + LOD_FILES[level]);
+    // Use native Babylon box meshes for the forest. No external GLB request
+    // is allowed to block mapped woodland placement or rendering.
+    const trunkMaterial = new StandardMaterial("osm-tree-trunk-material", this.scene);
+    trunkMaterial.diffuseColor = new Color3(0.30, 0.18, 0.09);
+    trunkMaterial.specularColor = Color3.Black();
+    const crownMaterial = new StandardMaterial("osm-tree-crown-material", this.scene);
+    crownMaterial.diffuseColor = new Color3(0.10, 0.29, 0.12);
+    crownMaterial.specularColor = Color3.Black();
 
-      // A tree GLB can contain separate trunk, branch and foliage meshes.
-      // Merge those pieces into one renderable tree, retaining their materials,
-      // so each thin instance places a complete tree rather than one loose part.
-      const tree = meshes.length === 1
-        ? meshes[0]
-        : Mesh.MergeMeshes(meshes, true, true, undefined, false, true);
-      if (!tree || tree.getTotalVertices?.() === 0) {
-        throw new Error("Could not combine tree parts in " + LOD_FILES[level]);
-      }
-      tree.name = "tree-lod" + level;
-      tree.isPickable = false;
-      tree.alwaysSelectAsActiveMesh = true;
-      tree.position.set(0, 0, 0);
-      tree.rotationQuaternion = Quaternion.Identity();
-      tree.scaling.set(1, 1, 1);
-      tree.thinInstanceCount = 0;
-      this.lods.push([tree]);
-    }
+    const trunk = MeshBuilder.CreateBox("osm-tree-trunk-source", { size: 1 }, this.scene);
+    trunk.material = trunkMaterial;
+    trunk.isPickable = false;
+    trunk.setEnabled(false);
+    const crown = MeshBuilder.CreateBox("osm-tree-crown-source", { size: 1 }, this.scene);
+    crown.material = crownMaterial;
+    crown.isPickable = false;
+    crown.setEnabled(false);
 
-    // Match base material colors across LODs to avoid visible color popping.
-    const referenceMaterial = this.lods[3]?.[0]?.material;
-    const referenceSlots = referenceMaterial?.subMaterials || (referenceMaterial ? [referenceMaterial] : []);
-    for (let level = 0; level < 3; level++) {
-      const material = this.lods[level]?.[0]?.material;
-      const slots = material?.subMaterials || (material ? [material] : []);
-      for (let i = 0; i < Math.min(slots.length, referenceSlots.length); i++) {
-        const target = slots[i], reference = referenceSlots[i];
-        if (target.albedoColor && reference.albedoColor) target.albedoColor.copyFrom(reference.albedoColor);
-        if (target.diffuseColor && reference.diffuseColor) target.diffuseColor.copyFrom(reference.diffuseColor);
-        if (target.specularColor && reference.specularColor) target.specularColor.copyFrom(reference.specularColor);
-        if ("roughness" in target && "roughness" in reference) target.roughness = reference.roughness;
-        if ("metallic" in target && "metallic" in reference) target.metallic = reference.metallic;
-      }
-    }
+    // Keep the existing distance bands, but each band uses the same reliable
+    // two-box tree: a brown trunk and a green block canopy.
+    this.lods = Array.from({ length: 4 }, () => [trunk, crown]);
   }
 
   _yieldFrame() {
     return new Promise(resolve => requestAnimationFrame(() => resolve()));
   }
 
-  _treeMatrix(point, lod) {
-    const source = this.lods[lod]?.[0];
-    if (!source) return null;
-    const y = this.terrain.getHeight(point.x, point.z);
-    if (y === undefined) return null;
-    const bounds = source.getBoundingInfo().boundingBox;
-    const modelHeight = Math.max(0.001, bounds.maximum.y - bounds.minimum.y);
-    const desiredHeight = point.h * (0.88 + hash(point.x, point.z, 17) * 0.24);
-    const scale = desiredHeight / modelHeight;
-    const angle = hash(point.x, point.z, 31) * Math.PI * 2;
-    return Matrix.Compose(
-      new Vector3(scale, scale, scale),
-      Quaternion.RotationAxis(Axis.Y, angle),
-      new Vector3(point.x, y - bounds.minimum.y * scale, point.z)
-    );
-  }
-
   _makeBatchMesh(points, lod, name) {
-    const source = this.lods[lod]?.[0];
-    if (!source) return { mesh: null, missing: points };
-    const matrices = [];
+    const trunkSource = this.lods[lod]?.[0];
+    const crownSource = this.lods[lod]?.[1];
+    if (!trunkSource || !crownSource) return { meshes: [], missing: points, count: 0 };
+
+    const trunkMatrices = [];
+    const crownMatrices = [];
     const missing = [];
     for (const point of points) {
-      const y = this.terrain.getHeight(point.x, point.z);
-      if (y === undefined) {
+      const ground = this.terrain.getHeight(point.x, point.z);
+      if (ground === undefined) {
         missing.push(point);
         continue;
       }
-      const matrix = this._treeMatrix(point, lod);
-      if (matrix) matrices.push(...matrix.m);
+      const height = point.h * (0.88 + hash(point.x, point.z, 17) * 0.24);
+      const width = height * (0.22 + hash(point.x, point.z, 19) * 0.06);
+      const trunkHeight = height * 0.34;
+      const trunkWidth = Math.max(0.8, width * 0.28);
+      const angle = hash(point.x, point.z, 31) * Math.PI * 2;
+
+      const trunkMatrix = Matrix.Compose(
+        new Vector3(trunkWidth, trunkHeight, trunkWidth),
+        Quaternion.RotationAxis(Vector3.Up(), angle),
+        new Vector3(point.x, ground + trunkHeight / 2, point.z)
+      );
+      const crownMatrix = Matrix.Compose(
+        new Vector3(width, height * 0.68, width),
+        Quaternion.RotationAxis(Vector3.Up(), angle),
+        new Vector3(point.x, ground + trunkHeight + height * 0.34, point.z)
+      );
+      trunkMatrices.push(...trunkMatrix.m);
+      crownMatrices.push(...crownMatrix.m);
     }
-    if (!matrices.length) return { mesh: null, missing };
-    const mesh = source.clone(name, null, true);
-    if (!mesh) return { mesh: null, missing: points };
-    mesh.name = name;
-    mesh.isPickable = false;
-    mesh.alwaysSelectAsActiveMesh = true;
-    mesh.setEnabled(true);
-    mesh.thinInstanceSetBuffer("matrix", new Float32Array(matrices), 16, true);
-    return { mesh, missing };
+
+    if (!trunkMatrices.length) return { meshes: [], missing, count: 0 };
+
+    const trunk = trunkSource.clone(name + "-trunks", null, true);
+    const crown = crownSource.clone(name + "-crowns", null, true);
+    if (!trunk || !crown) {
+      trunk?.dispose();
+      crown?.dispose();
+      return { meshes: [], missing: points, count: 0 };
+    }
+    for (const [mesh, matrices] of [[trunk, trunkMatrices], [crown, crownMatrices]]) {
+      mesh.isPickable = false;
+      mesh.alwaysSelectAsActiveMesh = true;
+      mesh.setEnabled(true);
+      mesh.thinInstanceSetBuffer("matrix", new Float32Array(matrices), 16, true);
+      mesh.thinInstanceRefreshBoundingInfo(true);
+      mesh.computeWorldMatrix(true);
+    }
+    return { meshes: [trunk, crown], missing, count: trunkMatrices.length / 16 };
   }
 
   async load() {
     if (this._loadPromise) return this._loadPromise;
     this._loadPromise = (async () => {
-      this.message = "Loading tree models for OSM woodland…";
+      this.message = "Preparing native block trees…";
       await this._loadModels();
 
       // Keep the source meshes hidden. Every visible batch is created directly
       // at its final distance LOD; there is no low-detail forest replacement pass.
       for (const models of this.lods) for (const mesh of models) mesh.setEnabled(false);
 
-      this.message = "Querying OpenStreetMap woodland…";
+      this.message = "Loading mapped OpenStreetMap natural=wood areas…";
       const result = await fetchOsm();
       this.points = result.points;
       this.sourceName = result.source;
@@ -396,9 +389,9 @@ export class OsmTreeField {
       if (!byLod[lod].length) continue;
       const result = this._makeBatchMesh(byLod[lod], lod,
         `forest-c${batch.cx}-${batch.cz}-lod${lod}-${this.batchMeshes.length}`);
-      if (result.mesh) {
-        meshes.push(result.mesh);
-        this.rendered += result.mesh.thinInstanceCount;
+      if (result.meshes.length) {
+        meshes.push(...result.meshes);
+        this.rendered += result.count;
       }
       missing.push(...result.missing);
     }
