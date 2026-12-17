@@ -42,7 +42,7 @@ export class TreeField {
     this.clusters = new Map();
     this.loaded = false;
     this.loading = false;
-    this.message = "Waiting for baked tree pack…";
+    this.message = "Checking baked tree pack…";
     this.builtTrees = 0;
     this.rebuilt = 0;
     this.lastUpdate = 0;
@@ -51,6 +51,7 @@ export class TreeField {
 
   async _loadModels() {
     for (let level = 0; level < LOD_FILES.length; level++) {
+      this.message = "Loading tree LOD " + (level + 1) + "/4…";
       const imported = await SceneLoader.ImportMeshAsync(null, this.base, LOD_FILES[level], this.scene);
       const meshes = imported.meshes.filter(mesh => mesh.getTotalVertices?.() > 0);
       if (!meshes.length) throw new Error("No renderable tree mesh in " + LOD_FILES[level]);
@@ -73,10 +74,12 @@ export class TreeField {
     if (this.loading || this.loaded) return;
     this.loading = true;
     try {
+      this.message = "Checking baked tree pack…";
       await this.store.ready();
       if (!this.store.info.ok) {
         throw new Error("Baked tree pack unavailable: " + this.store.info.status);
       }
+      this.message = "Loading four GLB tree LODs…";
       await this._loadModels();
       this._indexStore();
       this.loaded = true;
@@ -122,6 +125,41 @@ export class TreeField {
       if (Number.isFinite(boundary) && Math.abs(distance - boundary) < boundary * 0.14) return current;
     }
     return lod;
+  }
+
+  // Build the same world transform as the Three.js tree field, fitted to the GLB bounds.
+  _matrix(x, z, radius) {
+    const source = this.lods[0];
+    if (!source) return null;
+    const y = this.terrain.getHeight(x, z);
+    if (y === undefined) return null;
+    const bounds = source.getBoundingInfo().boundingBox;
+    const width = Math.max(0.001, bounds.maximum.x - bounds.minimum.x, bounds.maximum.z - bounds.minimum.z);
+    const modelHeight = Math.max(0.001, bounds.maximum.y - bounds.minimum.y);
+    const elevM = y + ELEV0;
+    const ef = clamp(1 - (elevM - 1850) / 700, 0.45, 1);
+    const height = Math.min(15.24, clamp(8.5 * radius, 2.5, 48) * ef);
+    const treeRadius = clamp(1.3 * radius, 0.7, 7) * (0.6 + 0.4 * ef);
+    const variation = 0.85 + 0.25 * hash(x, z, 2);
+    const scaleXZ = (2 * treeRadius * variation) / width;
+    const scaleY = (height * variation) / modelHeight;
+    const angle = hash(x, z, 1) * Math.PI * 2;
+    return Matrix.Compose(
+      new Vector3(scaleXZ, scaleY, scaleXZ),
+      Quaternion.RotationAxis(Axis.Y, angle),
+      new Vector3(x, y - 0.2 - bounds.minimum.y * scaleY, z)
+    );
+  }
+
+  // Swap the shared GLB geometry/material and give this source chunk conservative bounds.
+  _applyLod(mesh, lod, batch) {
+    const source = this.lods[lod];
+    if (!source?.geometry) return;
+    source.geometry.applyToMesh(mesh);
+    mesh.material = source.material;
+    const min = new Vector3(batch.bi * BATCH_M - 12, -100, batch.bj * BATCH_M - 12);
+    const max = new Vector3((batch.bi + 1) * BATCH_M + 12, 250, (batch.bj + 1) * BATCH_M + 12);
+    mesh.setBoundingInfo(new BoundingInfo(min, max));
   }
 
   // Mirrors the Three.js implementation: one source chunk per batch and
