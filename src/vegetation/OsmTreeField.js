@@ -12,7 +12,7 @@ const LOD_FILES = [
   "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
-const CACHE_KEY = "meadows-osm-trees-v1";
+const CACHE_KEY = "meadows-osm-trees-v2";
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const MAX_TREES = 36000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -40,6 +40,39 @@ const insidePolygon = (lat, lon, ring) => {
   }
   return inside;
 };
+const insideWoodland = (lat, lon, polygon) =>
+  insidePolygon(lat, lon, polygon.outer) && !polygon.inners.some(ring => insidePolygon(lat, lon, ring));
+const stitchRings = members => {
+  const remaining = members.filter(m => Array.isArray(m.geometry) && m.geometry.length >= 2)
+    .map(m => ({ role: m.role || "outer", line: m.geometry.map(p => ({ lat: p.lat, lon: p.lon })) }));
+  const rings = { outer: [], inner: [] };
+  for (const role of ["outer", "inner"]) {
+    const parts = remaining.filter(m => m.role === role).map(m => m.line);
+    while (parts.length) {
+      const ring = parts.shift();
+      let joined = true;
+      while (joined && parts.length && (Math.abs(ring[0].lat - ring[ring.length - 1].lat) > 1e-7 || Math.abs(ring[0].lon - ring[ring.length - 1].lon) > 1e-7)) {
+        joined = false;
+        const end = ring[ring.length - 1], start = ring[0];
+        const index = parts.findIndex(line => {
+          const a = line[0], b = line[line.length - 1];
+          return (Math.abs(end.lat-a.lat)<1e-7 && Math.abs(end.lon-a.lon)<1e-7) || (Math.abs(end.lat-b.lat)<1e-7 && Math.abs(end.lon-b.lon)<1e-7) ||
+            (Math.abs(start.lat-a.lat)<1e-7 && Math.abs(start.lon-a.lon)<1e-7) || (Math.abs(start.lat-b.lat)<1e-7 && Math.abs(start.lon-b.lon)<1e-7);
+        });
+        if (index < 0) break;
+        const line = parts.splice(index, 1)[0];
+        const eq = (a,b) => Math.abs(a.lat-b.lat)<1e-7 && Math.abs(a.lon-b.lon)<1e-7;
+        if (eq(end, line[0])) ring.push(...line.slice(1));
+        else if (eq(end, line[line.length-1])) ring.push(...line.reverse().slice(1));
+        else if (eq(start, line[line.length-1])) ring.unshift(...line.slice(0,-1));
+        else if (eq(start, line[0])) ring.unshift(...line.reverse().slice(0,-1));
+        joined = true;
+      }
+      if (ring.length >= 4 && Math.abs(ring[0].lat-ring[ring.length-1].lat)<1e-7 && Math.abs(ring[0].lon-ring[ring.length-1].lon)<1e-7) rings[role].push(ring);
+    }
+  }
+  return rings;
+};
 const bboxFor = () => {
   const dLat = 0.042, dLon = dLat / Math.cos(ORIGIN.lat * Math.PI / 180);
   return { south: ORIGIN.lat - dLat, west: ORIGIN.lon - dLon, north: ORIGIN.lat + dLat, east: ORIGIN.lon + dLon };
@@ -53,7 +86,7 @@ async function fetchOsm() {
       return { points: cached.points, source: "local OSM cache" };
     }
   } catch {}
-  const query = `[out:json][timeout:35];(node["natural"="tree"](${box.south},${box.west},${box.north},${box.east});way["natural"="tree_row"](${box.south},${box.west},${box.north},${box.east});way["landuse"="forest"](${box.south},${box.west},${box.north},${box.east});way["natural"="wood"](${box.south},${box.west},${box.north},${box.east}););out body geom;`;
+  const query = `[out:json][timeout:50];(node["natural"="tree"](${box.south},${box.west},${box.north},${box.east});way["natural"="tree_row"](${box.south},${box.west},${box.north},${box.east});way["natural"="wood"](${box.south},${box.west},${box.north},${box.east});way["landuse"="forest"](${box.south},${box.west},${box.north},${box.east});relation["natural"="wood"](${box.south},${box.west},${box.north},${box.east});relation["landuse"="forest"](${box.south},${box.west},${box.north},${box.east}););out body geom;`;
   let data, lastError;
   for (const endpoint of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
     try {
@@ -61,7 +94,7 @@ async function fetchOsm() {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
         body: "data=" + encodeURIComponent(query),
-        signal: AbortSignal.timeout(45000)
+        signal: AbortSignal.timeout(60000)
       });
       if (!response.ok) throw new Error("Overpass HTTP " + response.status);
       data = await response.json();
@@ -69,12 +102,13 @@ async function fetchOsm() {
     } catch (error) { lastError = error; }
   }
   if (!data) throw lastError || new Error("OpenStreetMap query failed");
-  const points = [], polygons = [];
+
+  const treePoints = [], polygons = [];
   for (const element of data.elements || []) {
     const tags = element.tags || {};
     if (element.type === "node" && tags.natural === "tree") {
       const p = toLocal(element.lat, element.lon);
-      points.push({ x: p.x, z: p.z, h: parseHeight(tags) || (10 + hash(element.id, element.lat, 4) * 13) });
+      treePoints.push({ x: p.x, z: p.z, h: parseHeight(tags) || (10 + hash(element.id, element.lat, 4) * 13) });
     } else if (element.type === "way" && Array.isArray(element.geometry)) {
       const line = element.geometry;
       if (tags.natural === "tree_row") {
@@ -85,37 +119,55 @@ async function fetchOsm() {
           for (let j = 0; j <= steps; j++) {
             const t = j / steps, lat = a.lat + (b.lat - a.lat) * t, lon = a.lon + (b.lon - a.lon) * t;
             const p = toLocal(lat, lon);
-            points.push({ x: p.x, z: p.z, h: 11 + hash(element.id, j, 5) * 12 });
+            treePoints.push({ x: p.x, z: p.z, h: 11 + hash(element.id, j, 5) * 12 });
           }
         }
-      } else if ((tags.landuse === "forest" || tags.natural === "wood") && line.length >= 4) {
-        polygons.push(line);
+      } else if ((tags.natural === "wood" || tags.landuse === "forest") && line.length >= 4) {
+        const first = line[0], last = line[line.length - 1];
+        if (Math.abs(first.lat-last.lat)<1e-7 && Math.abs(first.lon-last.lon)<1e-7) {
+          polygons.push({ outer: line, inners: [] });
+        }
       }
+    } else if (element.type === "relation" &&
+      (tags.natural === "wood" || tags.landuse === "forest") &&
+      Array.isArray(element.members)) {
+      const rings = stitchRings(element.members.filter(member => member.type === "way"));
+      for (const outer of rings.outer) polygons.push({ outer, inners: rings.inner });
     }
-    if (points.length >= MAX_TREES) break;
   }
-  // OSM woodland polygons are sparse, so seed a deterministic 13 m grid inside mapped forest areas.
-  // This creates a plausible stand while keeping the placement anchored to actual mapped woodland.
-  const spacing = 13;
-  for (let pi = 0; pi < polygons.length && points.length < MAX_TREES; pi++) {
-    const ring = polygons[pi];
+
+  // Fill mapped woodland first. OSM commonly stores large or complex woods as
+  // multipolygon relations, so both relation outer rings and their inner clearings
+  // are respected. A deterministic 9 m grid gives coverage without baking trees.
+  const woodlandCandidates = [];
+  const spacing = 9;
+  const latStep = spacing / 110540;
+  const lonStep = spacing / (111320 * Math.cos(ORIGIN.lat * Math.PI / 180));
+  for (let pi = 0; pi < polygons.length; pi++) {
+    const polygon = polygons[pi], ring = polygon.outer;
     const lats = ring.map(p => p.lat), lons = ring.map(p => p.lon);
     const minLat = Math.min(...lats), maxLat = Math.max(...lats);
     const minLon = Math.min(...lons), maxLon = Math.max(...lons);
-    const latStep = spacing / 110540, lonStep = spacing / (111320 * Math.cos(ORIGIN.lat * Math.PI / 180));
     const r0 = Math.floor(minLat / latStep), r1 = Math.ceil(maxLat / latStep);
     const c0 = Math.floor(minLon / lonStep), c1 = Math.ceil(maxLon / lonStep);
-    for (let r = r0; r <= r1 && points.length < MAX_TREES; r++) {
-      for (let c = c0; c <= c1 && points.length < MAX_TREES; c++) {
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
         const lat = (r + 0.5 + hash(r, c, pi) * 0.25) * latStep;
         const lon = (c + 0.5 + hash(c, r, pi + 1) * 0.25) * lonStep;
-        if (!insidePolygon(lat, lon, ring)) continue;
+        if (!insideWoodland(lat, lon, polygon)) continue;
         const p = toLocal(lat, lon);
-        points.push({ x: p.x, z: p.z, h: 12 + hash(r, c, pi + 2) * 14 });
+        woodlandCandidates.push({ x: p.x, z: p.z, h: 12 + hash(r, c, pi + 2) * 14 });
       }
     }
   }
-  // Avoid duplicated trees where a mapped point/row overlaps a mapped forest polygon.
+  const stride = Math.max(1, Math.ceil(woodlandCandidates.length / MAX_TREES));
+  const points = [];
+  for (let i = 0; i < woodlandCandidates.length && points.length < MAX_TREES; i += stride) points.push(woodlandCandidates[i]);
+  for (const p of treePoints) {
+    if (points.length >= MAX_TREES) break;
+    points.push(p);
+  }
+  // Deduplicate overlaps between mapped tree nodes/rows and filled woodland.
   const seen = new Set(), unique = [];
   for (const p of points) {
     const key = Math.round(p.x / 3) + "_" + Math.round(p.z / 3);
