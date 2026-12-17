@@ -311,7 +311,12 @@ export class OsmTreeField {
       const visiblePoints = this.points.filter(point =>
         Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z) <= 2450
       );
-      const batchSize = 1200;
+      // Interleave locations instead of following OSM polygon/grid order.
+      // This prevents the forest from visibly drawing as a single advancing strip.
+      visiblePoints.sort((a, b) => hash(a.x, a.z, 77) - hash(b.x, b.z, 77));
+
+      // A few dozen large shared-geometry batches replace hundreds of tiny meshes.
+      const batchSize = 48000;
       const batches = [];
       for (let i = 0; i < visiblePoints.length; i += batchSize) {
         const points = visiblePoints.slice(i, i + batchSize);
