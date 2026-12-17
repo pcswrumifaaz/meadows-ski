@@ -81,8 +81,36 @@ export async function fetchOsm() {
   const key = `${box.south.toFixed(4)},${box.west.toFixed(4)},${box.north.toFixed(4)},${box.east.toFixed(4)}`;
   try {
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
-    if (cached?.key === key && Date.now() - cached.saved < CACHE_MAX_AGE && Array.isArray(cached.points)) {
+    if (cached?.key === key && Array.isArray(cached.points) && Date.now() - cached.saved < CACHE_MAX_AGE) {
       return { points: cached.points, source: "local OSM cache" };
+    }
+
+    // Migrate the previous one-point-per-woodland cache immediately. Do not
+    // make startup wait for another Overpass request just because the cache
+    // format/version changed.
+    const legacy = JSON.parse(localStorage.getItem("meadows-osm-natural-wood-v6-one-tree-per-area") || "null");
+    if (legacy?.key === key && Array.isArray(legacy.points) && legacy.points.length) {
+      const expanded = [];
+      const offsets = [
+        [-7, -7], [0, -7], [7, -7],
+        [-7, 0], [0, 0], [7, 0],
+        [-7, 7], [0, 7], [7, 7]
+      ];
+      for (let i = 0; i < legacy.points.length; i++) {
+        const point = legacy.points[i];
+        for (let j = 0; j < offsets.length; j++) {
+          const [ox, oz] = offsets[j];
+          const jitterX = (hash(point.x, point.z, j + 21) - 0.5) * 3;
+          const jitterZ = (hash(point.z, point.x, j + 41) - 0.5) * 3;
+          expanded.push({
+            x: point.x + ox + jitterX,
+            z: point.z + oz + jitterZ,
+            h: (point.h || 18) * (0.9 + hash(point.x, point.z, j + 61) * 0.2)
+          });
+        }
+      }
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ key, saved: Date.now(), points: expanded }));
+      return { points: expanded, source: "migrated local woodland cache" };
     }
   } catch {}
   const query = `[out:json][timeout:50];(way["natural"="wood"](${box.south},${box.west},${box.north},${box.east});relation["natural"="wood"](${box.south},${box.west},${box.north},${box.east}););out body geom;`;

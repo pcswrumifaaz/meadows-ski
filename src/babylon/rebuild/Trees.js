@@ -105,6 +105,10 @@ export class WorldTrees {
       mesh.setEnabled(true);
       mesh.isPickable = false;
       mesh.thinInstanceSetBuffer("matrix", new Float32Array(matrices), 16, true);
+      // Expand the mesh bounds to include every thin instance; otherwise Babylon
+      // can frustum-cull the entire forest using only the source tree's bounds.
+      mesh.thinInstanceRefreshBoundingInfo(true);
+      mesh.computeWorldMatrix(true);
       this.batches.push(mesh);
       this.placed += matrices.length / 16;
     }
