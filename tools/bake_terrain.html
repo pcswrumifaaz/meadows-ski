@@ -8,8 +8,8 @@
   pre{background:#11151a;padding:10px;height:260px;overflow:auto;font-size:12px;white-space:pre-wrap}
   progress{width:100%;height:18px} .ok{color:#6fd48a}.bad{color:#ff7b7b}.dim{color:#8a96a3}
 </style></head><body>
-<h2>Bake terrain at 4 m: Mt. Hood Meadows</h2>
-<p class="dim">Downloads the best USGS elevation (about 3.4 m here) once at 4 m cells and stores it in this browser. The game builds all its detail levels from it. Resumes if stopped. Run it at the same address as the game.</p>
+<h2>Bake DOGAMI LiDAR terrain at 1 m: Mt. Hood Meadows</h2>
+<p class="dim">Downloads Oregon DOGAMI bare-earth LiDAR (about 0.914 m source pixels) onto a 1 m ground grid. The default 4 km × 4 km area keeps the high-resolution bake manageable; farther terrain uses the lower-resolution fallback. Coarser LODs are generated from the same 1 m data. Resumes if stopped. Run it at the same address as the game.</p>
 <div>
   <label>West (m) <input id="w" type="number" value="-8192"></label>
   <label>East (m) <input id="e" type="number" value="8192"></label>
