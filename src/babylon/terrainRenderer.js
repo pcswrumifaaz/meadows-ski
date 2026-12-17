@@ -74,18 +74,24 @@ export class BabylonTerrain {
   }
 
   update(cx, cz, force = false) {
-    if (!force && Math.hypot(cx - this.lastCenter.x, cz - this.lastCenter.z) < 80) return;
-    this.lastCenter = { x: cx, z: cz };
-    this.keep = new Set(this._wanted(cx, cz, 1.25).map(t => t.key));
+    const moved = Math.hypot(cx - this.lastCenter.x, cz - this.lastCenter.z);
+    const refreshCoverage = force || !Number.isFinite(moved) || moved >= 80;
 
-    for (const [key, tile] of this.tiles) {
-      if (!this.keep.has(key)) {
-        this.tiles.delete(key);
-        this._touch(tile);
-        tile.mesh.dispose(false, false);
+    // Refresh the retention footprint only after meaningful movement, but do
+    // not return early: completed requests must be followed by the next queued
+    // tiles even while the camera is stationary.
+    if (refreshCoverage) {
+      this.lastCenter = { x: cx, z: cz };
+      this.keep = new Set(this._wanted(cx, cz, 1.25).map(t => t.key));
+      for (const [key, tile] of this.tiles) {
+        if (!this.keep.has(key)) {
+          this.tiles.delete(key);
+          this._touch(tile);
+          tile.mesh.dispose(false, false);
+        }
       }
+      this._flush();
     }
-    this._flush();
 
     const wanted = this._wanted(cx, cz, 1).sort((a, b) => b.l - a.l || a.d - b.d);
     const now = performance.now();
@@ -142,20 +148,13 @@ export class BabylonTerrain {
     const normals = new Float32Array(vertexCount * 3);
     VertexData.ComputeNormals(positions, TOP, normals);
     const colors = new Float32Array(vertexCount * 4);
-    // Claude's original slope-based rock classification, ported exactly.
-    // Steeper faces blend from snow to rock using the vertex normal's Y component.
     const SNOW = [0.96, 0.97, 0.99], ROCK = [0.36, 0.34, 0.33];
     for (let v = 0; v < M; v++) {
       const rock = smooth(0.28, 0.50, 1 - normals[v * 3 + 1]);
-      for (let channel = 0; channel < 3; channel++) {
-        colors[v * 4 + channel] = SNOW[channel] + (ROCK[channel] - SNOW[channel]) * rock;
-      }
+      for (let channel = 0; channel < 3; channel++) colors[v * 4 + channel] = SNOW[channel] + (ROCK[channel] - SNOW[channel]) * rock;
       colors[v * 4 + 3] = 1;
     }
 
-    // Skirts only need to conceal tiny numerical cracks. The previous 4-cell
-    // drop made coarse LOD skirts up to 128 m deep, producing enormous dark
-    // ribbons across the mountain (especially where coarse tiles meet).
     const skirtDepth = Math.max(2.5, 0.75 * cell);
     EDGES.forEach((edge, e) => {
       for (let k = 0; k < N; k++) {
