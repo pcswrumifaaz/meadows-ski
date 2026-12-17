@@ -3,7 +3,7 @@
 // 2^l-th sample, so all levels share the same points (edges match, no cracks, no extra downloads).
 import { N } from './tileGeom.js';
 
-export const TILE_M = 1024;
+export const TILE_M = 256;
 export const BASE = 500, SCALE = 20; // uint16 = (meters - 500) * 20  => 5 cm steps, range 500..3776 m
 
 export function quantize(h) {
