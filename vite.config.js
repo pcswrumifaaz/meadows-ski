@@ -1,2 +1,12 @@
-// Relative base so the built game works from any folder, including https://NAME.github.io/REPO/
-export default { base: './' };
+// Relative base so the built game and terrain baker work from any folder on GitHub Pages.
+export default {
+  base: './',
+  build: {
+    rollupOptions: {
+      input: {
+        main: 'index.html',
+        bakeTerrain: 'tools/bake_terrain.html'
+      }
+    }
+  }
+};
