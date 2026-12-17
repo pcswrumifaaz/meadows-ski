@@ -42,10 +42,18 @@ export class WorldTrees {
       Mesh.MergeMeshes(parts, true, true, undefined, false, true);
     if (!this.source) throw new Error("Could not combine tree model");
     this.source.name = "tree-model-source";
-    this.source.setEnabled(false);
+    // Normalize the imported GLB mesh before cloning it into thin-instance batches.
+    // GLB node transforms otherwise get inherited by every batch and can offset
+    // the forest away from the OSM coordinates.
+    this.source.position.set(0, 0, 0);
+    this.source.rotationQuaternion = Quaternion.Identity();
+    this.source.scaling.set(1, 1, 1);
+    this.source.thinInstanceCount = 0;
     this.source.isPickable = false;
+    this.source.alwaysSelectAsActiveMesh = true;
     this.source.computeWorldMatrix(true);
     this.source.refreshBoundingInfo(true);
+    this.source.setEnabled(false);
     this.points = osm.points;
     const chunks = new Map();
     for (const point of this.points) {
@@ -55,7 +63,7 @@ export class WorldTrees {
       chunks.get(key).points.push(point);
     }
     this.pending = [...chunks.values()];
-    this.status = "OSM " + this.points.length.toLocaleString() + " woodland points · " + osm.source;
+    this.status = "OSM source: " + this.points.length.toLocaleString() + " woodland positions · placing trees on loaded terrain";
     this.ready = true;
     return this.status;
   }
