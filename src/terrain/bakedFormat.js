@@ -1,5 +1,5 @@
 // Pure helpers for baked terrain: quantization, block slicing, pack file format, and LOD decimation.
-// Baked data = level-0 tiles of 1024 m (257 x 257 samples, 4 m cells). Coarser levels are derived by taking every
+// Baked data = level-0 tiles of 256 m (257 x 257 samples, 1 m cells). Coarser levels are derived by taking every
 // 2^l-th sample, so all levels share the same points (edges match, no cracks, no extra downloads).
 import { N } from './tileGeom.js';
 
