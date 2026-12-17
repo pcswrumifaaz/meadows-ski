@@ -38,9 +38,9 @@ const log = (m, c = '') => { const l = $('log'); l.insertAdjacentHTML('beforeend
 let stop = false, running = false;
 
 async function fetchBlock(bi, bj, f, fromArrayBuffer) {
-  const S = TILE_M * f, n = 256 * f + 1, plan = planRequest(S, bi, bj, n); // cell = S/(n-1) = 4 m
-  const url = `${BASE}/exportImage?` + new URLSearchParams({ bbox: plan.bbox.join(','), bboxSR: 4326, imageSR: 4326,
-    size: `${plan.cols},${n}`, format: 'tiff', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image' });
+  const S = TILE_M * f, n = 256 * f + 1, plan = planAreaMercator(bi * S, bj * S, S, n); // square 1 m ground cells
+  const url = `${BASE}/exportImage?` + new URLSearchParams({ bbox: plan.bbox.join(','), bboxSR: 3857, imageSR: 3857,
+    size: `${plan.cols},${plan.rows}`, format: 'tiff', pixelType: 'F32', interpolation: 'RSP_BilinearInterpolation', f: 'image' });
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 240000);
   try {
     const r = await fetch(url, { signal: ctl.signal }), ct = r.headers.get('content-type') || '';
