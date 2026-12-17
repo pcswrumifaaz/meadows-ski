@@ -12,9 +12,9 @@ const LOD_FILES = [
   "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
-const CACHE_KEY = "meadows-osm-trees-v3";
+const CACHE_KEY = "meadows-osm-trees-v4";
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const MAX_TREES = 180000;
+const MAX_TREES = 650000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hash = (a, b, c = 0) => {
   let x = (Math.imul(Math.floor(a * 1000), 73856093) ^
@@ -136,11 +136,21 @@ async function fetchOsm() {
     }
   }
 
-  // Fill mapped natural=wood zones densely. These OSM polygons define woodland
-  // coverage; they are not individual tree points. A jittered 4.5 m grid creates
-  // a substantially denser forest while respecting inner clearings.
-  const woodlandCandidates = [];
-  const spacing = 4.5;
+  // Fill mapped natural=wood zones at forest density. Process polygons nearest
+  // the resort first so the safety cap never starves the playable area.
+  // Keep every generated point; do not globally stride/thin the woodland grid.
+  polygons.sort((a, b) => {
+    const center = polygon => {
+      const ring = polygon.outer;
+      let lat = 0, lon = 0;
+      for (const p of ring) { lat += p.lat; lon += p.lon; }
+      return toLocal(lat / ring.length, lon / ring.length);
+    };
+    const pa = center(a), pb = center(b);
+    return Math.hypot(pa.x, pa.z) - Math.hypot(pb.x, pb.z);
+  });
+  const points = [];
+  const spacing = 2.8;
   const latStep = spacing / 110540;
   const lonStep = spacing / (111320 * Math.cos(ORIGIN.lat * Math.PI / 180));
   for (let pi = 0; pi < polygons.length; pi++) {
@@ -156,13 +166,13 @@ async function fetchOsm() {
         const lon = (c + 0.5 + hash(c, r, pi + 1) * 0.25) * lonStep;
         if (!insideWoodland(lat, lon, polygon)) continue;
         const p = toLocal(lat, lon);
-        woodlandCandidates.push({ x: p.x, z: p.z, h: 12 + hash(r, c, pi + 2) * 14 });
+        points.push({ x: p.x, z: p.z, h: 12 + hash(r, c, pi + 2) * 14 });
+        if (points.length >= MAX_TREES) break;
       }
+      if (points.length >= MAX_TREES) break;
     }
+    if (points.length >= MAX_TREES) break;
   }
-  const stride = Math.max(1, Math.ceil(woodlandCandidates.length / MAX_TREES));
-  const points = [];
-  for (let i = 0; i < woodlandCandidates.length && points.length < MAX_TREES; i += stride) points.push(woodlandCandidates[i]);
   for (const p of treePoints) {
     if (points.length >= MAX_TREES) break;
     points.push(p);
