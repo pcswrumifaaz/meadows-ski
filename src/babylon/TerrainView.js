@@ -143,10 +143,15 @@ export class BabylonTerrain {
     for (let v = 0; v < M; v++) {
       const ny = normals[v * 3 + 1];
       const rock = 1 - smooth(0.70, 0.90, ny);
-      // Dark charcoal exposed rock; keep snow nearly white and remove the blue tint.
-      colors[v * 4] = 0.96 - 0.86 * rock;
-      colors[v * 4 + 1] = 0.98 - 0.87 * rock;
-      colors[v * 4 + 2] = 1.00 - 0.88 * rock;
+      // Exposed rock changes from neutral grey at lower elevations to pale rime
+      // higher on the mountain. h[v] is metres relative to the lodge datum.
+      const rime = smooth(350, 650, h[v]);
+      const rockR = 0.30 + (0.72 - 0.30) * rime;
+      const rockG = 0.32 + (0.79 - 0.32) * rime;
+      const rockB = 0.34 + (0.84 - 0.34) * rime;
+      colors[v * 4] = 0.96 + (rockR - 0.96) * rock;
+      colors[v * 4 + 1] = 0.98 + (rockG - 0.98) * rock;
+      colors[v * 4 + 2] = 1.00 + (rockB - 1.00) * rock;
       colors[v * 4 + 3] = 1;
     }
 
