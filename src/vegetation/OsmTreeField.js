@@ -294,7 +294,7 @@ export class OsmTreeField {
   async load() {
     if (this._loadPromise) return this._loadPromise;
     this._loadPromise = (async () => {
-      this.message = "Loading four GLB tree LODs…";
+      this.message = "Loading tree models for OSM natural=wood placement…";
       await this._loadModels();
 
       // Keep source meshes hidden; visible forest batches share their geometry/materials.

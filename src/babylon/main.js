@@ -15,9 +15,7 @@ import { BabylonTerrain } from "./TerrainView.js";
 import { CONFIG } from "../core/config.js";
 import { autoLoad } from "../core/autoload.js";
 import * as bakedStore from "../terrain/BakedStore.js";
-import { TreeField } from "./BakedTreeField.js";
-import * as treeStore from "../vegetation/TreeStore.js";
-import { fetchOsm } from "../lifts/osmData.js";
+import { OsmTreeField } from "../vegetation/OsmTreeField.js";
 
 const canvas = document.createElement("canvas");
 canvas.id = "babylon-canvas";
@@ -168,10 +166,10 @@ async function start() {
   const terrain = new BabylonTerrain(scene, snow);
   const base = (import.meta.env.BASE_URL || "./") + "data/";
   const bases = [base, CONFIG.dataUrl].filter(Boolean);
-  // Start the render loop and camera controls independently of baked data downloads.
-  // A slow/missing tree pack must never prevent the player from moving.
-  const treeField = new TreeField(scene, terrain, camera, treeStore, { base: import.meta.env.BASE_URL || "./" });
-  statusEl.textContent = "Renderer: " + result.label + " · loading terrain and trees in background";
+  // Tree placement comes from live/cached OpenStreetMap natural=wood and landuse=forest
+  // polygons, plus mapped natural=tree nodes and tree_row ways. No baked tree-position pack.
+  const treeField = new OsmTreeField(scene, terrain, camera, { base: import.meta.env.BASE_URL || "./" });
+  statusEl.textContent = "Renderer: " + result.label + " · loading terrain and OSM woodland";
 
   autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }],
     message => { statusEl.textContent = "Terrain: " + message; })
@@ -184,17 +182,14 @@ async function start() {
       statusEl.textContent = "Terrain unavailable: " + (error?.message || String(error));
     });
 
-  fetchOsm(bases).then(data => { if (data) treeField.setClearingRuns(data.runs || [], data.lifts || []); });
-
-  autoLoad([{ name: "trees", store: treeStore, file: "meadows-trees-pack.bin.gz", bases }],
-    message => { statusEl.textContent = "Trees: " + message; })
-    .then(() => treeField.load())
-    .then(message => {
-      statusEl.textContent = "Renderer: " + result.label + " · " + message;
+  // Query OSM woodland directly; this does not read TreeStore or download a baked tree pack.
+  treeField.load()
+    .then(result => {
+      statusEl.textContent = "Renderer: " + result.label + " · " + result.message;
     })
     .catch(error => {
-      console.error("Baked tree field failed:", error);
-      statusEl.textContent = "Trees unavailable: " + (error?.message || String(error));
+      console.error("OSM woodland loading failed:", error);
+      statusEl.textContent = "OSM woodland unavailable: " + (error?.message || String(error));
     });
 
   let lastCameraMove = performance.now();
