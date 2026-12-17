@@ -143,9 +143,10 @@ export class BabylonTerrain {
     for (let v = 0; v < M; v++) {
       const ny = normals[v * 3 + 1];
       const rock = 1 - smooth(0.70, 0.90, ny);
-      colors[v * 4] = 0.96 - 0.25 * rock;
-      colors[v * 4 + 1] = 0.98 - 0.23 * rock;
-      colors[v * 4 + 2] = 1.00 - 0.18 * rock;
+      // Dark charcoal exposed rock; keep snow nearly white and remove the blue tint.
+      colors[v * 4] = 0.96 - 0.86 * rock;
+      colors[v * 4 + 1] = 0.98 - 0.87 * rock;
+      colors[v * 4 + 2] = 1.00 - 0.88 * rock;
       colors[v * 4 + 3] = 1;
     }
 
