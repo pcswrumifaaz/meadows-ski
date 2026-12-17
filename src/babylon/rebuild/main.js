@@ -1,4 +1,7 @@
 import { Engine } from "@babylonjs/core/Engines/engine";
+import { CONFIG } from "../../core/config.js";
+import { autoLoad } from "../../core/autoload.js";
+import * as bakedStore from "../../terrain/BakedStore.js";
 import { createWorldScene } from "./Scene.js";
 import { createWorldCamera } from "./Camera.js";
 import { WorldTerrain } from "./Terrain.js";
@@ -36,8 +39,15 @@ async function start() {
   let treeLoadStarted = false;
   let fpsFrames = 0, fps = 0, fpsAt = performance.now();
 
+  status.textContent = "Babylon WebGL · checking local terrain data";
+  const dataBase = (import.meta.env.BASE_URL || "./") + "data/";
+  const bases = [dataBase, CONFIG.dataUrl].filter(Boolean);
+  await autoLoad(
+    [{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }],
+    message => { status.textContent = message; }
+  );
   terrain.update(camera.position.x, camera.position.z);
-  status.textContent = "Babylon WebGL · loading terrain tiles";
+  status.textContent = "Babylon WebGL · terrain streaming";
   trees.load().then(message => {
     status.textContent = "Terrain streaming · " + message;
     treeLoadStarted = true;
