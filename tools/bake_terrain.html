@@ -33,7 +33,7 @@ import { sliceBlock, quantize, TILE_M } from '../src/terrain/bakedFormat.js';
 import * as store from '../src/terrain/BakedStore.js';
 
 const $ = id => document.getElementById(id);
-const BASE = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer';
+const BASE = 'https://gis.dogami.oregon.gov/arcgis/rest/services/lidar/DIGITAL_TERRAIN_MODEL_MOSAIC/ImageServer';
 const log = (m, c = '') => { const l = $('log'); l.insertAdjacentHTML('beforeend', `<span class="${c}">${m}</span>\n`); l.scrollTop = l.scrollHeight; };
 let stop = false, running = false;
 
