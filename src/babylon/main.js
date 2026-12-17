@@ -74,7 +74,7 @@ async function start() {
       console.error("OSM woodland loading failed:", error);
       statusEl.textContent = "OSM woodland unavailable: " + (error?.message || String(error));
     });
-  startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl });
+  startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl, rendererLabel: result.label });
 }
 
 start().catch(error => {

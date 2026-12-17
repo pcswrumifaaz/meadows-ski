@@ -1,6 +1,6 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 
-export function startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl }) {
+export function startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl, rendererLabel }) {
 let lastCameraMove = performance.now();
   let lastCameraPosition = camera.position.clone();
   let lastTerrainUpdate = 0;
