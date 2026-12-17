@@ -19,6 +19,16 @@ const LOD_BOUNDS = [120, 300, 650];
 const BATCH_CHUNKS = 1, BATCH_M = CH * BATCH_CHUNKS;
 const CLUSTERS_PER_UPDATE = 2, ELEV0 = CONFIG.origin.elevM;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const FT = 0.3048, LIFT_CLEARING_RADIUS = 40 * FT;
+const cellKey = (x, z) => `${Math.floor(x / CH)}_${Math.floor(z / CH)}`;
+function runWidth(run) {
+  const d = String(run?.difficulty ?? "").toLowerCase().replace(/[ -]+/g, "_");
+  const labels = `${run?.name ?? ""} ${run?.ref ?? ""} ${run?.difficulty ?? ""}`.toLowerCase();
+  if (d === "expert" || d.includes("double_black") || /double[\\s_-]*black/.test(labels)) return -1;
+  if (/black|advanced|difficult/.test(d) || /\\bblack\\b/.test(labels)) return 45 * FT;
+  if (/easy|beginner|novice|intermediate|moderate|green|blue/.test(d) || /\\b(green|blue)\\b/.test(labels)) return 70 * FT;
+  return 60 * FT;
+}
 const hash = (x, z, s) => {
   const v = Math.sin(x * 12.9898 + z * 78.233 + s * 37.719) * 43758.5453;
   return v - Math.floor(v);
@@ -47,6 +57,10 @@ export class TreeField {
     this.rebuilt = 0;
     this.lastUpdate = 0;
     this.lastLodCounts = [0, 0, 0, 0];
+    this.clearingBuckets = new Map();
+    this.clearingRunCount = 0;
+    this.clearingSegmentCount = 0;
+    this.culledBatches = 0;
   }
 
   async _loadModels() {
@@ -91,6 +105,64 @@ export class TreeField {
     } finally {
       this.loading = false;
     }
+  }
+
+  setClearingRuns(runs = [], lifts = []) {
+    const buckets = new Map();
+    let runCount = 0, segmentCount = 0;
+    const addSegment = (a, b, radius, protectedRun = false) => {
+      if (!a || !b || !Number.isFinite(a[0]) || !Number.isFinite(a[1]) ||
+          !Number.isFinite(b[0]) || !Number.isFinite(b[1]) ||
+          Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) return;
+      const segment = { ax:a[0], az:a[1], bx:b[0], bz:b[1], radius, protected:protectedRun };
+      const minX=Math.floor((Math.min(a[0],b[0])-radius)/CH), maxX=Math.floor((Math.max(a[0],b[0])+radius)/CH);
+      const minZ=Math.floor((Math.min(a[1],b[1])-radius)/CH), maxZ=Math.floor((Math.max(a[1],b[1])+radius)/CH);
+      for(let x=minX;x<=maxX;x++) for(let z=minZ;z<=maxZ;z++) {
+        const key=`${x}_${z}`;
+        let list=buckets.get(key);
+        if(!list) buckets.set(key,list=[]);
+        list.push(segment);
+      }
+      segmentCount++;
+    };
+    for (const run of runs) {
+      const width=runWidth(run);
+      if (!Array.isArray(run.line) || run.line.length<2) continue;
+      if (width>0) runCount++;
+      for(let i=0;i<run.line.length-1;i++) addSegment(run.line[i],run.line[i+1],width<0?40*FT:width*0.5,width<0);
+    }
+    for (const lift of lifts) {
+      if (!Array.isArray(lift.line) || lift.line.length<2) continue;
+      for(let i=0;i<lift.line.length-1;i++) addSegment(lift.line[i],lift.line[i+1],LIFT_CLEARING_RADIUS);
+    }
+    this.clearingBuckets=buckets;
+    this.clearingRunCount=runCount;
+    this.clearingSegmentCount=segmentCount;
+    for(const batch of this.clusters.values()) {
+      if(batch.mesh) batch.mesh.dispose(false,false);
+      batch.mesh=null; batch.lod=-1; batch.n=0; batch.empty=false; batch.clearedTrees=0;
+    }
+    this.builtTrees=0;
+  }
+
+  _insideClearing(x,z) {
+    const segments=this.clearingBuckets.get(cellKey(x,z));
+    if(!segments) return false;
+    for(const seg of segments) {
+      if(!seg.protected) continue;
+      const dx=seg.bx-seg.ax,dz=seg.bz-seg.az,len2=dx*dx+dz*dz;
+      const t=clamp(((x-seg.ax)*dx+(z-seg.az)*dz)/len2,0,1);
+      const ex=x-(seg.ax+dx*t),ez=z-(seg.az+dz*t);
+      if(ex*ex+ez*ez<=seg.radius*seg.radius) return false;
+    }
+    for(const seg of segments) {
+      if(seg.protected) continue;
+      const dx=seg.bx-seg.ax,dz=seg.bz-seg.az,len2=dx*dx+dz*dz;
+      const t=clamp(((x-seg.ax)*dx+(z-seg.az)*dz)/len2,0,1);
+      const ex=x-(seg.ax+dx*t),ez=z-(seg.az+dz*t);
+      if(ex*ex+ez*ez<=seg.radius*seg.radius) return true;
+    }
+    return false;
   }
 
   _indexStore() {
@@ -190,6 +262,7 @@ export class TreeField {
         count++;
       }
     }
+    batch.clearedTrees = clearedTrees;
     if (!count) { batch.empty = true; batch.n = 0; return true; }
 
     const distance = this._distance(batch, this.camera.position);
@@ -225,6 +298,8 @@ export class TreeField {
     const allowBuild = now - lastCameraMove > 300;
     const cam = this.camera.position;
     const pending = [], refinements = [];
+    const frustumPlanes = this.camera.getFrustumPlanes();
+    this.culledBatches = 0;
     for (const batch of this.clusters.values()) {
       const distance = this._distance(batch, cam);
       if (!batch.mesh && !batch.empty) {
@@ -234,6 +309,8 @@ export class TreeField {
         continue;
       }
       if (!batch.mesh) continue;
+      batch.mesh.isVisible = batch.mesh.isInFrustum(frustumPlanes);
+      if (!batch.mesh.isVisible) { this.culledBatches++; continue; }
 
       const cx = (batch.bi + 0.5) * BATCH_M;
       const cz = (batch.bj + 0.5) * BATCH_M;
@@ -263,8 +340,9 @@ export class TreeField {
 
   stats() {
     if (!this.loaded) return this.message;
-    let trees = 0, visible = 0, lod0 = 0, lod1 = 0, lod2 = 0, lod3 = 0;
+    let trees = 0, visible = 0, cleared = 0, lod0 = 0, lod1 = 0, lod2 = 0, lod3 = 0;
     for (const batch of this.clusters.values()) {
+      cleared += batch.clearedTrees || 0;
       if (!batch.mesh) continue;
       trees += batch.n; visible++;
       if (batch.lod === 0) lod0++;
@@ -274,6 +352,7 @@ export class TreeField {
     }
     return trees.toLocaleString() + "/" + this.store.info.trees.toLocaleString() +
       " trees · " + visible + "/" + this.clusters.size + " chunks · LOD " +
-      lod0 + "/" + lod1 + "/" + lod2 + "/" + lod3;
+      lod0 + "/" + lod1 + "/" + lod2 + "/" + lod3 +
+      " · " + this.culledBatches + " culled · " + cleared + " cleared · " + this.clearingRunCount + " runs";
   }
 }

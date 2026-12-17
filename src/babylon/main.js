@@ -17,6 +17,7 @@ import { autoLoad } from "../core/autoload.js";
 import * as bakedStore from "../terrain/BakedStore.js";
 import { TreeField } from "./BakedTreeField.js";
 import * as treeStore from "../vegetation/TreeStore.js";
+import { fetchOsm } from "../lifts/osmData.js";
 
 const canvas = document.createElement("canvas");
 canvas.id = "babylon-canvas";
@@ -182,6 +183,8 @@ async function start() {
       console.error("Baked terrain load failed:", error);
       statusEl.textContent = "Terrain unavailable: " + (error?.message || String(error));
     });
+
+  fetchOsm(bases).then(data => { if (data) treeField.setClearingRuns(data.runs || [], data.lifts || []); });
 
   autoLoad([{ name: "trees", store: treeStore, file: "meadows-trees-pack.bin.gz", bases }],
     message => { statusEl.textContent = "Trees: " + message; })
