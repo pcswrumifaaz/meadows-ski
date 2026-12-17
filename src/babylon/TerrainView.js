@@ -5,9 +5,11 @@ import { N } from "../terrain/tileGeom.js";
 import { CONFIG } from "../core/config.js";
 
 const LEVELS = [
-  { size: 1024, radius: 900 },
-  { size: 2048, radius: 1800 },
-  { size: 4096, radius: 3600 },
+  { size: 256, radius: 384 },
+  { size: 512, radius: 768 },
+  { size: 1024, radius: 1536 },
+  { size: 2048, radius: 3072 },
+  { size: 4096, radius: 5200 },
   { size: 8192, radius: 6500 }
 ];
 // Smaller active footprint for integrated GPUs; preserve the baked tile format.
