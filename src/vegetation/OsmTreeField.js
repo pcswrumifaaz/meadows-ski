@@ -1,6 +1,7 @@
 import "@babylonjs/loaders/glTF";
 import { SceneLoader } from "@babylonjs/core/Loading/sceneLoader";
 import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { Axis } from "@babylonjs/core/Maths/math.axis";
 
 const ORIGIN = { lat: 45.3318, lon: -121.6650 };
@@ -149,17 +150,24 @@ export class OsmTreeField {
       const imported = await SceneLoader.ImportMeshAsync(null, "", url, this.scene);
       const meshes = imported.meshes.filter(mesh => mesh.getTotalVertices?.() > 0);
       if (!meshes.length) throw new Error("No renderable tree meshes in " + LOD_FILES[level]);
-      const models = meshes.map(mesh => {
-        mesh.name = "tree-lod" + level + "-" + mesh.name;
-        mesh.isPickable = false;
-        mesh.alwaysSelectAsActiveMesh = true;
-        mesh.position.set(0, 0, 0);
-        mesh.rotationQuaternion = Quaternion.Identity();
-        mesh.scaling.set(1, 1, 1);
-        mesh.thinInstanceCount = 0;
-        return mesh;
-      });
-      this.lods.push(models);
+
+      // A tree GLB can contain separate trunk, branch and foliage meshes.
+      // Merge those pieces into one renderable tree, retaining their materials,
+      // so each thin instance places a complete tree rather than one loose part.
+      const tree = meshes.length === 1
+        ? meshes[0]
+        : Mesh.MergeMeshes(meshes, true, true, undefined, false, true);
+      if (!tree || tree.getTotalVertices?.() === 0) {
+        throw new Error("Could not combine tree parts in " + LOD_FILES[level]);
+      }
+      tree.name = "tree-lod" + level;
+      tree.isPickable = false;
+      tree.alwaysSelectAsActiveMesh = true;
+      tree.position.set(0, 0, 0);
+      tree.rotationQuaternion = Quaternion.Identity();
+      tree.scaling.set(1, 1, 1);
+      tree.thinInstanceCount = 0;
+      this.lods.push([tree]);
     }
   }
 
