@@ -55,13 +55,16 @@ async function start() {
   // Babylon defaults to left-handed coordinates, which makes the map orientation disagree
   // with the existing terrain, tree and lift data. Set this before creating any scene meshes.
   scene.useRightHandedSystem = true;
-  scene.clearColor = new Color4(0.63, 0.77, 0.93, 1);
+  // Alpine daylight: cool open-sky ambience, a warm directional sun, and
+  // distance haze that gently merges the far ridges into the sky.
+  scene.clearColor = new Color4(0.70, 0.82, 0.94, 1);
   scene.fogMode = Scene.FOGMODE_EXP2;
-  scene.fogDensity = 0.000012;
-  scene.fogColor = new Color3(0.63, 0.77, 0.93);
+  scene.fogDensity = 0.000010;
+  scene.fogColor = new Color3(0.70, 0.82, 0.94);
   scene.imageProcessingConfiguration.toneMappingEnabled = true;
-  scene.imageProcessingConfiguration.exposure = 1.12;
-  scene.imageProcessingConfiguration.contrast = 1.08;
+  scene.imageProcessingConfiguration.toneMappingType = 1; // ACES
+  scene.imageProcessingConfiguration.exposure = 1.02;
+  scene.imageProcessingConfiguration.contrast = 1.16;
 
   const camera = new FreeCamera("mountain-camera", new Vector3(230, 180, 620), scene);
   camera.setTarget(new Vector3(0, 25, -500));
@@ -77,21 +80,27 @@ async function start() {
   camera.attachControl(canvas, true);
 
   const sky = new HemisphericLight("sky-fill", new Vector3(0, 1, 0), scene);
-  sky.intensity = 0.92;
-  sky.diffuse = new Color3(0.78, 0.86, 1.0);
-  sky.groundColor = new Color3(0.48, 0.53, 0.61);
+  sky.intensity = 0.78;
+  sky.diffuse = new Color3(0.76, 0.85, 1.0);
+  sky.specular = new Color3(0.42, 0.52, 0.68);
+  sky.groundColor = new Color3(0.39, 0.43, 0.49);
 
-  const sun = new DirectionalLight("sun", new Vector3(-0.48, -0.82, 0.31), scene);
-  sun.position = new Vector3(600, 1400, -500);
-  sun.intensity = 2.0;
+  // Low winter sun from the south-west gives ridges readable shape without
+  // relying on expensive real-time shadow maps.
+  const sun = new DirectionalLight("sun", new Vector3(-0.56, -0.70, 0.44), scene);
+  sun.position = new Vector3(900, 1250, -700);
+  sun.intensity = 1.48;
+  sun.diffuse = new Color3(1.0, 0.91, 0.78);
+  sun.specular = new Color3(1.0, 0.94, 0.84);
   // Disable real-time shadows in this terrain performance prototype.
   // The terrain and tree batches are large; shadow maps were adding a costly
   // extra render pass without contributing enough to justify the frame cost.
 
   const snow = new PBRMaterial("snow-pbr", scene);
-  snow.albedoColor = new Color3(0.91, 0.95, 1.0);
-  snow.roughness = 0.96;
+  snow.albedoColor = new Color3(0.985, 0.99, 1.0);
+  snow.roughness = 0.88;
   snow.metallic = 0;
+  snow.specularIntensity = 0.32;
   snow.backFaceCulling = true;
 
   const rock = new PBRMaterial("rock-pbr", scene);
