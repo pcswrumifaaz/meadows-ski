@@ -167,20 +167,32 @@ async function start() {
   const terrain = new BabylonTerrain(scene, snow);
   const base = (import.meta.env.BASE_URL || "./") + "data/";
   const bases = [base, CONFIG.dataUrl].filter(Boolean);
-  statusEl.textContent = "Loading baked terrain…";
-  await autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }, { name: "trees", store: treeStore, file: "meadows-trees-pack.bin.gz", bases }], message => { statusEl.textContent = message; });
-
-  terrain.update(camera.position.x, camera.position.z, true);
-
-  // OpenStreetMap tree placement + four GLB detail levels. OSM data is cached locally;
-  // terrain packs live under data/, while tree GLBs are served from public/assets/.
+  // Start the render loop and camera controls independently of baked data downloads.
+  // A slow/missing tree pack must never prevent the player from moving.
   const treeField = new TreeField(scene, terrain, camera, treeStore, { base: import.meta.env.BASE_URL || "./" });
-  treeField.load().then(message => {
-    statusEl.textContent = "Renderer: " + result.label + " · " + message;
-  }).catch(error => {
-    console.error("Baked tree field failed:", error);
-    statusEl.textContent = "Trees unavailable: " + (error?.message || String(error));
-  });
+  statusEl.textContent = "Renderer: " + result.label + " · loading terrain and trees in background";
+
+  autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }],
+    message => { statusEl.textContent = "Terrain: " + message; })
+    .then(() => {
+      terrain.update(camera.position.x, camera.position.z, true);
+      statusEl.textContent = "Renderer: " + result.label + " · terrain streaming";
+    })
+    .catch(error => {
+      console.error("Baked terrain load failed:", error);
+      statusEl.textContent = "Terrain unavailable: " + (error?.message || String(error));
+    });
+
+  autoLoad([{ name: "trees", store: treeStore, file: "meadows-trees-pack.bin.gz", bases }],
+    message => { statusEl.textContent = "Trees: " + message; })
+    .then(() => treeField.load())
+    .then(message => {
+      statusEl.textContent = "Renderer: " + result.label + " · " + message;
+    })
+    .catch(error => {
+      console.error("Baked tree field failed:", error);
+      statusEl.textContent = "Trees unavailable: " + (error?.message || String(error));
+    });
 
   let lastCameraMove = performance.now();
   let lastCameraPosition = camera.position.clone();

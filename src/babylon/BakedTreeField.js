@@ -217,8 +217,12 @@ export class TreeField {
     return true;
   }
 
-  update() {
+  update(now = performance.now(), lastCameraMove = 0) {
     if (!this.loaded) return;
+    // Keep bookkeeping/LOD responsive, but don't scan and build batches every frame.
+    if (now - this.lastUpdate < 120) return;
+    this.lastUpdate = now;
+    const allowBuild = now - lastCameraMove > 300;
     const cam = this.camera.position;
     const pending = [], refinements = [];
     for (const batch of this.clusters.values()) {
@@ -243,9 +247,10 @@ export class TreeField {
       }
     }
 
+    if (!allowBuild) return;
     pending.sort((a, b) => a.distance - b.distance);
     refinements.sort((a, b) => a.distance - b.distance);
-    let budget = CLUSTERS_PER_UPDATE;
+    let budget = 1;
     for (const item of pending) {
       if (budget <= 0) break;
       if (this._buildBatch(item.batch)) budget--;
