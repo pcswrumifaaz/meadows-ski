@@ -102,7 +102,7 @@ $('dl').onclick = async () => {
 };
 $('imp').onchange = async e => { try { log(`Imported ${await store.importPack(e.target.files[0])} tiles.`, 'ok'); } catch (er) { log('Import failed: ' + er.message, 'bad'); } };
 $('clr').onclick = async () => { if (confirm('Delete all stored terrain tiles?')) { await store.clear(); log('Cleared.'); } };
-$('old').onclick = () => { indexedDB.deleteDatabase('meadows-lidar'); indexedDB.deleteDatabase('meadows-dem'); log('Old 1 m data and old cache deleted (frees ~100 MB).', 'ok'); };
+$('old').onclick = () => { indexedDB.deleteDatabase('meadows-baked'); indexedDB.deleteDatabase('meadows-dem'); log('Legacy 4 m terrain cache deleted. The new DOGAMI 1 m store is untouched.', 'ok'); };
 navigator.storage?.persist?.();
 log(`Origin ${CONFIG.origin.lat}, ${CONFIG.origin.lon}. Default area is 16 km x 16 km, summit included.`);
 </script></body></html>
