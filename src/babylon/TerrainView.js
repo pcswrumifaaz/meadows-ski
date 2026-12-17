@@ -142,18 +142,14 @@ export class BabylonTerrain {
     const normals = new Float32Array(vertexCount * 3);
     VertexData.ComputeNormals(positions, TOP, normals);
     const colors = new Float32Array(vertexCount * 4);
+    // Claude's original slope-based rock classification, ported exactly.
+    // Steeper faces blend from snow to rock using the vertex normal's Y component.
+    const SNOW = [0.96, 0.97, 0.99], ROCK = [0.36, 0.34, 0.33];
     for (let v = 0; v < M; v++) {
-      const ny = normals[v * 3 + 1];
-      const rock = 1 - smooth(0.70, 0.90, ny);
-      // Exposed rock changes from neutral grey at lower elevations to pale rime
-      // higher on the mountain. h[v] is metres relative to the lodge datum.
-      const rime = smooth(350, 650, h[v]);
-      const rockR = 0.30 + (0.72 - 0.30) * rime;
-      const rockG = 0.32 + (0.79 - 0.32) * rime;
-      const rockB = 0.34 + (0.84 - 0.34) * rime;
-      colors[v * 4] = 0.96 + (rockR - 0.96) * rock;
-      colors[v * 4 + 1] = 0.98 + (rockG - 0.98) * rock;
-      colors[v * 4 + 2] = 1.00 + (rockB - 1.00) * rock;
+      const rock = smooth(0.28, 0.50, 1 - normals[v * 3 + 1]);
+      for (let channel = 0; channel < 3; channel++) {
+        colors[v * 4 + channel] = SNOW[channel] + (ROCK[channel] - SNOW[channel]) * rock;
+      }
       colors[v * 4 + 3] = 1;
     }
 
