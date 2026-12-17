@@ -7,7 +7,7 @@ import { fetchOsm } from "../trees.js";
 
 const MODEL = "assets/meadows_trees_lod2.glb";
 const CHUNK = 160;
-const TREE_RANGE = 1900;
+const TREE_RANGE = 2600;
 const hash = (x, z, salt = 0) => {
   let n = (Math.imul(Math.floor(x * 1000), 73856093) ^
     Math.imul(Math.floor(z * 1000), 19349663) ^ Math.imul(salt + 1, 83492791)) >>> 0;

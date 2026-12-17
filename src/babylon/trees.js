@@ -12,7 +12,7 @@ const LOD_FILES = [
   "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
-const CACHE_KEY = "meadows-osm-natural-wood-v6-one-tree-per-area";
+const CACHE_KEY = "meadows-osm-natural-wood-v7-38m-grid";
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hash = (a, b, c = 0) => {
@@ -120,56 +120,59 @@ export async function fetchOsm() {
     }
   }
 
-  // Diagnostic mode: place exactly one tree inside each mapped natural=wood polygon.
-  // Try the polygon's vertex-average and bounding-box center first, then scan a
-  // small grid for an interior point when the polygon is concave or irregular.
+  // Populate mapped woodland polygons with a deterministic grid of tree positions.
+  // 38 m spacing gives forest coverage while the global cap protects browser performance.
   const points = [];
-  for (let pi = 0; pi < polygons.length; pi++) {
+  const spacing = 38;
+  const latStep = spacing / 110540;
+  const lonStep = spacing / (111320 * Math.cos(ORIGIN.lat * Math.PI / 180));
+  const MAX_TREES = 6000;
+
+  for (let pi = 0; pi < polygons.length && points.length < MAX_TREES; pi++) {
     const polygon = polygons[pi];
     const ring = polygon.outer;
     const vertices = ring.length > 1 ? ring.slice(0, -1) : ring;
     if (!vertices.length) continue;
 
-    let latSum = 0, lonSum = 0;
     let minLat = Infinity, maxLat = -Infinity;
     let minLon = Infinity, maxLon = -Infinity;
     for (const p of vertices) {
-      latSum += p.lat;
-      lonSum += p.lon;
       minLat = Math.min(minLat, p.lat);
       maxLat = Math.max(maxLat, p.lat);
       minLon = Math.min(minLon, p.lon);
       maxLon = Math.max(maxLon, p.lon);
     }
 
-    const candidates = [
-      { lat: latSum / vertices.length, lon: lonSum / vertices.length },
-      { lat: (minLat + maxLat) * 0.5, lon: (minLon + maxLon) * 0.5 }
-    ];
-    let chosen = candidates.find(p => insideWoodland(p.lat, p.lon, polygon));
-
-    if (!chosen) {
-      // Find a point inside concave polygons and avoid relation inner rings.
-      const divisions = 48;
-      for (let row = 0; row < divisions && !chosen; row++) {
-        const lat = minLat + (row + 0.5) / divisions * (maxLat - minLat);
-        for (let col = 0; col < divisions; col++) {
-          const lon = minLon + (col + 0.5) / divisions * (maxLon - minLon);
-          if (insideWoodland(lat, lon, polygon)) {
-            chosen = { lat, lon };
-            break;
-          }
-        }
+    const rowOffset = hash(pi, 11, 3) * latStep;
+    const colOffset = hash(pi, 19, 5) * lonStep;
+    let polygonCount = 0;
+    for (let lat = minLat + rowOffset + latStep * 0.5;
+      lat < maxLat && points.length < MAX_TREES; lat += latStep) {
+      for (let lon = minLon + colOffset + lonStep * 0.5;
+        lon < maxLon && points.length < MAX_TREES; lon += lonStep) {
+        const jitterLat = (hash(lat, lon, pi) - 0.5) * latStep * 0.45;
+        const jitterLon = (hash(lon, lat, pi + 1) - 0.5) * lonStep * 0.45;
+        const candidate = { lat: lat + jitterLat, lon: lon + jitterLon };
+        if (!insideWoodland(candidate.lat, candidate.lon, polygon)) continue;
+        const local = toLocal(candidate.lat, candidate.lon);
+        points.push({
+          x: local.x,
+          z: local.z,
+          h: 12 + hash(local.x, local.z, pi) * 14
+        });
+        polygonCount++;
       }
     }
 
-    if (!chosen) continue;
-    const local = toLocal(chosen.lat, chosen.lon);
-    points.push({
-      x: local.x,
-      z: local.z,
-      h: 12 + hash(local.x, local.z, pi) * 14
-    });
+    // Retain one tree in tiny woodland polygons smaller than a grid cell.
+    if (!polygonCount && points.length < MAX_TREES) {
+      const lat = (minLat + maxLat) * 0.5;
+      const lon = (minLon + maxLon) * 0.5;
+      if (insideWoodland(lat, lon, polygon)) {
+        const local = toLocal(lat, lon);
+        points.push({ x: local.x, z: local.z, h: 12 + hash(local.x, local.z, pi) * 14 });
+      }
+    }
   }
 
   const unique = points;

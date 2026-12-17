@@ -14,7 +14,7 @@ document.body.appendChild(canvas);
 
 const panel = document.createElement("div");
 panel.style.cssText = "position:fixed;z-index:20;left:14px;top:14px;max-width:min(390px,calc(100vw - 28px));padding:11px 14px;border:1px solid #ffffff35;border-radius:10px;background:#17283bdc;color:#fff;font:12px/1.5 system-ui;pointer-events:none";
-panel.innerHTML = "<strong>MEADOWS · WORLD REBUILD</strong><div id='world-status'>Starting Babylon renderer…</div><div id='world-stats' style='opacity:.72;margin-top:5px'></div><div style='opacity:.62;margin-top:7px;font-size:11px'>WASD move · mouse drag look · Shift faster</div>";
+panel.innerHTML = "<strong>MEADOWS · WORLD REBUILD</strong><div id='world-status'>Starting Babylon renderer…</div><div id='world-stats' style='opacity:.72;margin-top:5px'></div><div style='opacity:.62;margin-top:7px;font-size:11px'>WASD move · mouse drag look · Shift boost</div>";
 document.body.appendChild(panel);
 const status = panel.querySelector("#world-status");
 const stats = panel.querySelector("#world-stats");
@@ -35,7 +35,6 @@ async function start() {
 
   let lastTerrainUpdate = 0;
   let lastStatsUpdate = 0;
-  let lastMove = camera.position.clone();
   let treeLoadStarted = false;
   let fpsFrames = 0, fps = 0, fpsAt = performance.now();
 
@@ -63,14 +62,6 @@ async function start() {
       lastTerrainUpdate = now;
     }
     if (treeLoadStarted) trees.update(now);
-    if (now - lastMove > 0) {
-      const dx = camera.position.x - lastMove.x;
-      const dz = camera.position.z - lastMove.z;
-      if (dx * dx + dz * dz > 0.0001) {
-        camera.speed = (engine.getInputElement()?.ownerDocument?.activeElement === canvas) ? 38 : 38;
-        lastMove.copyFrom(camera.position);
-      }
-    }
     scene.render();
     fpsFrames++;
     if (now - fpsAt >= 1000) {
