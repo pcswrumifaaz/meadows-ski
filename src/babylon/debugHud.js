@@ -9,6 +9,7 @@ export class DebugHud {
     this.stage = "Creating scene";
     this.errors = [];
     this.fps = 0;
+    this.cameraTelemetry = null;
     this.frameMs = 0;
     this.maxFrameMs = 0;
     this.longFrames = 0;
@@ -76,6 +77,10 @@ export class DebugHud {
     this.render();
   }
 
+  setCameraTelemetry(telemetry) {
+    this.cameraTelemetry = telemetry;
+  }
+
   sampleFrame(now) {
     const delta = now - this.lastFrame;
     this.lastFrame = now;
@@ -106,7 +111,17 @@ export class DebugHud {
         position: [p.x, p.y, p.z].map(v => Number(v.toFixed(2))),
         rotation: [r.x, r.y, r.z].map(v => Number(v.toFixed(3))),
         speed: this.camera.speed,
-        moving: this.camera.cameraDirection ? [this.camera.cameraDirection.x, this.camera.cameraDirection.y, this.camera.cameraDirection.z].some(v => Math.abs(v) > 0.001) : "n/a"
+        moving: this.camera.cameraDirection ? [this.camera.cameraDirection.x, this.camera.cameraDirection.y, this.camera.cameraDirection.z].some(v => Math.abs(v) > 0.001) : "n/a",
+        telemetry: this.cameraTelemetry ? {
+          positionDeltaPerFrame: this.cameraTelemetry.positionDelta,
+          rotationDeltaPerFrame: this.cameraTelemetry.rotationDelta,
+          measuredSpeed: this.cameraTelemetry.measuredSpeed,
+          acceleration: this.cameraTelemetry.acceleration,
+          input: this.cameraTelemetry.input,
+          stationaryMotionFrames: this.cameraTelemetry.stationaryMotionFrames,
+          settings: this.cameraTelemetry.cameraSettings,
+          recentSamples: this.cameraTelemetry.recentSamples
+        } : "warming up"
       },
       terrain: this.terrain.debugStats?.() || this.terrain.stats(),
       trees: this.treeField.debugStats?.() || this.treeField.stats(),
@@ -143,6 +158,7 @@ export class DebugHud {
       "CAMERA",
       "  xyz: " + s.camera.position.join(", "),
       "  rotation: " + s.camera.rotation.join(", ") + " | speed: " + s.camera.speed,
+      "  camera telemetry: " + JSON.stringify(s.camera.telemetry, null, 2).replace(/^/gm, "    "),
       "",
       "TERRAIN",
       typeof t === "string" ? "  " + t : "  " + JSON.stringify(t, null, 2).replace(/^/gm, "  "),
