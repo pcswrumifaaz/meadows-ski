@@ -257,6 +257,17 @@ export class BabylonTerrain {
     return undefined;
   }
 
+  debugStats() {
+    const byLevel = {};
+    let baked = 0, aws = 0;
+    for (const tile of this.tiles.values()) {
+      byLevel[tile.l] = (byLevel[tile.l] || 0) + 1;
+      if (tile.src === "baked") baked++;
+      else if (tile.src === "aws") aws++;
+    }
+    return { activeTiles: this.tiles.size, loadingTiles: this.loading.size, wantedTiles: this.keep.size, tilesByLevel: byLevel, bakedTiles: baked, fallbackTiles: aws, failedTiles: this.failed.size, totalLoadErrors: this.errors, lastError: this.lastError || null, tileStore: storeInfo.status, lastCenter: this.lastCenter };
+  }
+
   stats() {
     let baked = 0, aws = 0;
     for (const tile of this.tiles.values()) {

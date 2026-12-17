@@ -1,6 +1,6 @@
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 
-export function startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl, rendererLabel }) {
+export function startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl, rendererLabel, debugHud }) {
 let lastCameraMove = performance.now();
   let lastCameraPosition = camera.position.clone();
   let lastTerrainUpdate = 0;
@@ -24,6 +24,7 @@ let lastCameraMove = performance.now();
   statusEl.textContent = "Renderer: " + rendererLabel + " · terrain streaming";
   engine.runRenderLoop(() => {
     const now = performance.now();
+    debugHud?.sampleFrame(now);
     skyDome.position.copyFrom(camera.position);
     const moved = Vector3.DistanceSquared(camera.position, lastCameraPosition) > 4;
     if (moved) {
@@ -49,6 +50,7 @@ let lastCameraMove = performance.now();
     }
     if (now - lastHud > 350) {
       statsEl.textContent = fps + " FPS · " + terrain.stats() + " · " + treeField.stats();
+      debugHud?.update(fps);
       lastHud = now;
     }
   });

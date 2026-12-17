@@ -9,6 +9,7 @@ import { createCamera } from "./camera.js";
 import { createTerrainRenderer } from "./terrainRenderer.js";
 import { createTreeSystem } from "./trees.js";
 import { startGameLoop } from "./gameLoop.js";
+import { DebugHud } from "./debugHud.js";
 
 const canvas = document.createElement("canvas");
 canvas.id = "babylon-canvas";
@@ -50,31 +51,37 @@ async function start() {
   const camera = createCamera(scene, canvas);
   const terrain = createTerrainRenderer(scene, materials);
   const treeField = createTreeSystem(scene, terrain, camera);
+  const debugHud = new DebugHud({ engine, scene, camera, terrain, treeField, rendererLabel: result.label });
+  debugHud.setStage("Renderer ready; requesting terrain and OSM woodland");
 
   const base = (import.meta.env.BASE_URL || "./") + "data/";
   const bases = [base, CONFIG.dataUrl].filter(Boolean);
   statusEl.textContent = "Renderer: " + result.label + " · loading terrain and OSM woodland";
 
   autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }],
-    message => { statusEl.textContent = "Terrain: " + message; })
+    message => { statusEl.textContent = "Terrain: " + message; debugHud.setStage("Terrain: " + message); })
     .then(() => {
       terrain.update(camera.position.x, camera.position.z, true);
       statusEl.textContent = "Renderer: " + result.label + " · terrain streaming";
+      debugHud.setStage("Terrain tiles streaming; OSM forest building");
     })
     .catch(error => {
       console.error("Baked terrain load failed:", error);
       statusEl.textContent = "Terrain unavailable: " + (error?.message || String(error));
+      debugHud.addError("terrain load", error?.stack || error?.message || String(error));
     });
 
   treeField.load()
     .then(treeResult => {
       statusEl.textContent = "Renderer: " + result.label + " · " + treeResult.message;
+      debugHud.setStage(treeResult.message);
     })
     .catch(error => {
       console.error("OSM woodland loading failed:", error);
       statusEl.textContent = "OSM woodland unavailable: " + (error?.message || String(error));
+      debugHud.addError("OSM tree load", error?.stack || error?.message || String(error));
     });
-  startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl, rendererLabel: result.label });
+  startGameLoop({ engine, scene, camera, skyDome, terrain, treeField, statusEl, statsEl, rendererLabel: result.label, debugHud });
 }
 
 start().catch(error => {

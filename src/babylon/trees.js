@@ -381,6 +381,10 @@ export class OsmTreeField {
     this.message = `Building OSM forest · ${this.rendered.toLocaleString()} placed · ${this.pendingChunks.length.toLocaleString()} batches waiting for terrain`;
   }
 
+  debugStats() {
+    return { ready: this.ready, status: this.message, source: this.sourceName, osmTreePositions: this.points.length, placedInstances: this.rendered, pendingChunks: this.pendingChunks?.length || 0, builtChunks: this.batchMeshes.length, loadedModelLODs: this.lods.length, lastBatchBuildAgeMs: this.lastBatchBuild ? Math.round(performance.now() - this.lastBatchBuild) : null };
+  }
+
   stats() {
     return this.ready
       ? `OSM trees ${this.rendered.toLocaleString()} placed · ${this.pendingChunks?.length || 0} batches waiting · 4 GLB LODs · ${this.sourceName}`
