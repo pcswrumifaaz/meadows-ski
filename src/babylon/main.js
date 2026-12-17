@@ -172,8 +172,8 @@ async function start() {
   terrain.update(camera.position.x, camera.position.z, true);
 
   // OpenStreetMap tree placement + four GLB detail levels. OSM data is cached locally;
-  // the GLB assets are stored at the repository root and served by GitHub Pages.
-  const treeField = new OsmTreeField(scene, terrain, camera, { base });
+  // terrain packs live under data/, while tree GLBs are served from public/assets/.
+  const treeField = new OsmTreeField(scene, terrain, camera, { base: import.meta.env.BASE_URL || "./" });
   let treeLoadState = "Fetching OpenStreetMap tree data…";
   treeField.load().then(result => {
     treeLoadState = result.message;
