@@ -294,67 +294,76 @@ export class OsmTreeField {
   async load() {
     if (this._loadPromise) return this._loadPromise;
     this._loadPromise = (async () => {
-      this.message = "Loading tree models for OSM natural=wood placement…";
+      this.message = "Loading tree models for OSM woodland…";
       await this._loadModels();
 
-      // Keep source meshes hidden; visible forest batches share their geometry/materials.
+      // Keep the source meshes hidden. Every visible batch is created directly
+      // at its final distance LOD; there is no low-detail forest replacement pass.
       for (const models of this.lods) for (const mesh of models) mesh.setEnabled(false);
 
-      this.message = "Querying OpenStreetMap tree and woodland data…";
+      this.message = "Querying OpenStreetMap woodland…";
       const result = await fetchOsm();
       this.points = result.points;
       this.sourceName = result.source;
 
-      // Phase 1: establish the entire forest using only the smallest LOD.
-      // Each batch is submitted on its own frame so the browser never creates
-      // hundreds of thousands of instances in one synchronous burst.
-      const visiblePoints = this.points.filter(point =>
-        Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z) <= 2450
-      );
-      // Interleave locations instead of following OSM polygon/grid order.
-      // This prevents the forest from visibly drawing as a single advancing strip.
-      visiblePoints.sort((a, b) => hash(a.x, a.z, 77) - hash(b.x, b.z, 77));
-
-      // A few dozen large shared-geometry batches replace hundreds of tiny meshes.
-      const batchSize = 48000;
-      const batches = [];
-      for (let i = 0; i < visiblePoints.length; i += batchSize) {
-        const points = visiblePoints.slice(i, i + batchSize);
-        const mesh = this._makeBatchMesh(points, 3, "forest-base-" + batches.length);
-        batches.push({ points, mesh });
-        if (mesh) this.rendered += mesh.thinInstanceCount;
-        this.message = `Building low-detail forest · ${Math.min(i + batchSize, visiblePoints.length).toLocaleString()} / ${visiblePoints.length.toLocaleString()}`;
-        await this._yieldFrame();
+      // Partition the forest into small spatial batches. This avoids one huge
+      // global sort and bounds the synchronous work performed in a single frame.
+      const chunkSize = 128;
+      const chunks = new Map();
+      for (const point of this.points) {
+        if (Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z) > 2450) continue;
+        const cx = Math.floor(point.x / chunkSize);
+        const cz = Math.floor(point.z / chunkSize);
+        const key = cx + ":" + cz;
+        let chunk = chunks.get(key);
+        if (!chunk) {
+          chunk = { cx, cz, points: [] };
+          chunks.set(key, chunk);
+        }
+        chunk.points.push(point);
       }
-      this.batchMeshes = batches;
 
-      // Phase 2: replace each low-detail batch with distance-appropriate LODs.
-      // Only one batch is rebuilt at a time, keeping temporary duplicate geometry bounded.
-      for (let index = 0; index < batches.length; index++) {
-        const batch = batches[index];
+      const ordered = [...chunks.values()].sort((a, b) => {
+        const ax = (a.cx + 0.5) * chunkSize - this.camera.position.x;
+        const az = (a.cz + 0.5) * chunkSize - this.camera.position.z;
+        const bx = (b.cx + 0.5) * chunkSize - this.camera.position.x;
+        const bz = (b.cz + 0.5) * chunkSize - this.camera.position.z;
+        return ax * ax + az * az - (bx * bx + bz * bz);
+      });
+
+      this.message = `Preparing ${this.points.length.toLocaleString()} OSM tree positions · ${ordered.length.toLocaleString()} spatial batches`;
+      await this._yieldFrame();
+
+      let built = 0;
+      for (let index = 0; index < ordered.length; index++) {
+        const batch = ordered[index];
         const byLod = [[], [], [], []];
         for (const point of batch.points) {
           const distance = Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z);
           const lod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
           byLod[lod].push(point);
         }
-        const replacements = [];
+
+        const meshes = [];
         for (let lod = 0; lod < 4; lod++) {
           if (!byLod[lod].length) continue;
-          const mesh = this._makeBatchMesh(byLod[lod], lod, `forest-lod${lod}-${index}`);
-          if (mesh) replacements.push(mesh);
+          const mesh = this._makeBatchMesh(byLod[lod], lod, `forest-c${batch.cx}-${batch.cz}-lod${lod}`);
+          if (mesh) {
+            meshes.push(mesh);
+            built += mesh.thinInstanceCount;
+          }
         }
-        if (batch.mesh) batch.mesh.dispose(false, true);
-        batch.mesh = null;
-        batch.detailMeshes = replacements;
-        this.message = `Refining forest LODs · ${(index + 1).toLocaleString()} / ${batches.length.toLocaleString()} batches`;
+        this.batchMeshes.push({ cx: batch.cx, cz: batch.cz, meshes });
+        this.rendered = built;
+        this.message = `Loading OSM forest · ${built.toLocaleString()} / ${this.points.length.toLocaleString()} trees · batch ${index + 1}/${ordered.length}`;
+
+        // Yield after each small spatial batch. Already-created trees remain
+        // untouched; later frames only add new batches.
         await this._yieldFrame();
       }
 
       this.ready = true;
-      this.rendered = batches.reduce((total, batch) =>
-        total + (batch.detailMeshes || []).reduce((n, mesh) => n + mesh.thinInstanceCount, 0), 0);
-      this.message = `${this.rendered.toLocaleString()} progressive woodland instances · ${this.sourceName} · © OpenStreetMap contributors`;
+      this.message = `${this.rendered.toLocaleString()} OSM woodland instances · ${this.sourceName} · © OpenStreetMap contributors`;
       return { message: this.message, engine: "Babylon.js" };
     })();
     return this._loadPromise;
