@@ -12,9 +12,9 @@ const LOD_FILES = [
   "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
-const CACHE_KEY = "meadows-osm-trees-v2";
+const CACHE_KEY = "meadows-osm-trees-v3";
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const MAX_TREES = 36000;
+const MAX_TREES = 180000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hash = (a, b, c = 0) => {
   let x = (Math.imul(Math.floor(a * 1000), 73856093) ^
@@ -136,11 +136,11 @@ async function fetchOsm() {
     }
   }
 
-  // Fill mapped woodland first. OSM commonly stores large or complex woods as
-  // multipolygon relations, so both relation outer rings and their inner clearings
-  // are respected. A deterministic 9 m grid gives coverage without baking trees.
+  // Fill mapped natural=wood zones densely. These OSM polygons define woodland
+  // coverage; they are not individual tree points. A jittered 4.5 m grid creates
+  // a substantially denser forest while respecting inner clearings.
   const woodlandCandidates = [];
-  const spacing = 9;
+  const spacing = 4.5;
   const latStep = spacing / 110540;
   const lonStep = spacing / (111320 * Math.cos(ORIGIN.lat * Math.PI / 180));
   for (let pi = 0; pi < polygons.length; pi++) {
