@@ -12,7 +12,7 @@ const LOD_FILES = [
   "assets/meadows_trees_lod3.glb"
 ];
 const LOD_LIMITS = [115, 280, 650, Infinity];
-const CACHE_KEY = "meadows-osm-trees-v4";
+const CACHE_KEY = "meadows-osm-natural-wood-v5";
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const MAX_TREES = 650000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -86,7 +86,7 @@ async function fetchOsm() {
       return { points: cached.points, source: "local OSM cache" };
     }
   } catch {}
-  const query = `[out:json][timeout:50];(node["natural"="tree"](${box.south},${box.west},${box.north},${box.east});way["natural"="tree_row"](${box.south},${box.west},${box.north},${box.east});way["natural"="wood"](${box.south},${box.west},${box.north},${box.east});way["landuse"="forest"](${box.south},${box.west},${box.north},${box.east});relation["natural"="wood"](${box.south},${box.west},${box.north},${box.east});relation["landuse"="forest"](${box.south},${box.west},${box.north},${box.east}););out body geom;`;
+  const query = `[out:json][timeout:50];(way["natural"="wood"](${box.south},${box.west},${box.north},${box.east});relation["natural"="wood"](${box.south},${box.west},${box.north},${box.east}););out body geom;`;
   let data, lastError;
   for (const endpoint of ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]) {
     try {
@@ -103,34 +103,19 @@ async function fetchOsm() {
   }
   if (!data) throw lastError || new Error("OpenStreetMap query failed");
 
-  const treePoints = [], polygons = [];
+  const polygons = [];
   for (const element of data.elements || []) {
     const tags = element.tags || {};
-    if (element.type === "node" && tags.natural === "tree") {
-      const p = toLocal(element.lat, element.lon);
-      treePoints.push({ x: p.x, z: p.z, h: parseHeight(tags) || (10 + hash(element.id, element.lat, 4) * 13) });
-    } else if (element.type === "way" && Array.isArray(element.geometry)) {
+    if (tags.natural !== "wood") continue;
+    if (element.type === "way" && Array.isArray(element.geometry)) {
       const line = element.geometry;
-      if (tags.natural === "tree_row") {
-        for (let i = 0; i < line.length - 1; i++) {
-          const a = line[i], b = line[i + 1];
-          const distance = Math.hypot((b.lon - a.lon) * 111320 * Math.cos(ORIGIN.lat * Math.PI / 180), (b.lat - a.lat) * 110540);
-          const steps = Math.max(1, Math.ceil(distance / 8));
-          for (let j = 0; j <= steps; j++) {
-            const t = j / steps, lat = a.lat + (b.lat - a.lat) * t, lon = a.lon + (b.lon - a.lon) * t;
-            const p = toLocal(lat, lon);
-            treePoints.push({ x: p.x, z: p.z, h: 11 + hash(element.id, j, 5) * 12 });
-          }
-        }
-      } else if ((tags.natural === "wood" || tags.landuse === "forest") && line.length >= 4) {
+      if (line.length >= 4) {
         const first = line[0], last = line[line.length - 1];
         if (Math.abs(first.lat-last.lat)<1e-7 && Math.abs(first.lon-last.lon)<1e-7) {
           polygons.push({ outer: line, inners: [] });
         }
       }
-    } else if (element.type === "relation" &&
-      (tags.natural === "wood" || tags.landuse === "forest") &&
-      Array.isArray(element.members)) {
+    } else if (element.type === "relation" && Array.isArray(element.members)) {
       const rings = stitchRings(element.members.filter(member => member.type === "way"));
       for (const outer of rings.outer) polygons.push({ outer, inners: rings.inner });
     }
@@ -173,10 +158,6 @@ async function fetchOsm() {
     }
     if (points.length >= MAX_TREES) break;
   }
-  for (const p of treePoints) {
-    if (points.length >= MAX_TREES) break;
-    points.push(p);
-  }
   // Deduplicate overlaps between mapped tree nodes/rows and filled woodland.
   const seen = new Set(), unique = [];
   for (const p of points) {
@@ -186,7 +167,7 @@ async function fetchOsm() {
     if (unique.length >= MAX_TREES) break;
   }
   try { localStorage.setItem(CACHE_KEY, JSON.stringify({ key, saved: Date.now(), points: unique })); } catch {}
-  return { points: unique, source: "OpenStreetMap live query" };
+  return { points: unique, source: "OpenStreetMap natural=wood" };
 }
 
 export class OsmTreeField {
