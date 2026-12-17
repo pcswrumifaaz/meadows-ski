@@ -186,6 +186,8 @@ export class OsmTreeField {
     this.rendered = 0;
     this._loadPromise = null;
     this.batchMeshes = [];
+    this.pendingChunks = [];
+    this.lastBatchBuild = 0;
   }
 
   async _loadModels() {
@@ -255,21 +257,27 @@ export class OsmTreeField {
 
   _makeBatchMesh(points, lod, name) {
     const source = this.lods[lod]?.[0];
-    if (!source) return null;
+    if (!source) return { mesh: null, missing: points };
     const matrices = [];
+    const missing = [];
     for (const point of points) {
+      const y = this.terrain.getHeight(point.x, point.z);
+      if (y === undefined) {
+        missing.push(point);
+        continue;
+      }
       const matrix = this._treeMatrix(point, lod);
       if (matrix) matrices.push(...matrix.m);
     }
-    if (!matrices.length) return null;
+    if (!matrices.length) return { mesh: null, missing };
     const mesh = source.clone(name, null, true);
-    if (!mesh) return null;
+    if (!mesh) return { mesh: null, missing: points };
     mesh.name = name;
     mesh.isPickable = false;
     mesh.alwaysSelectAsActiveMesh = true;
     mesh.setEnabled(true);
     mesh.thinInstanceSetBuffer("matrix", new Float32Array(matrices), 16, true);
-    return mesh;
+    return { mesh, missing };
   }
 
   async load() {
@@ -287,64 +295,27 @@ export class OsmTreeField {
       this.points = result.points;
       this.sourceName = result.source;
 
-      // Partition the forest into small spatial batches. This avoids one huge
-      // global sort and bounds the synchronous work performed in a single frame.
+      // Partition positions once, but do not discard trees whose terrain tile
+      // has not arrived yet. Terrain streaming is asynchronous and the forest
+      // must retry those positions as the player moves and new tiles appear.
       const chunkSize = 128;
       const chunks = new Map();
       for (const point of this.points) {
-        if (Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z) > 2450) continue;
         const cx = Math.floor(point.x / chunkSize);
         const cz = Math.floor(point.z / chunkSize);
         const key = cx + ":" + cz;
         let chunk = chunks.get(key);
         if (!chunk) {
-          chunk = { cx, cz, points: [] };
+          chunk = { cx, cz, points: [], nextAttempt: 0 };
           chunks.set(key, chunk);
         }
         chunk.points.push(point);
       }
-
-      const ordered = [...chunks.values()].sort((a, b) => {
-        const ax = (a.cx + 0.5) * chunkSize - this.camera.position.x;
-        const az = (a.cz + 0.5) * chunkSize - this.camera.position.z;
-        const bx = (b.cx + 0.5) * chunkSize - this.camera.position.x;
-        const bz = (b.cz + 0.5) * chunkSize - this.camera.position.z;
-        return ax * ax + az * az - (bx * bx + bz * bz);
-      });
-
-      this.message = `Preparing ${this.points.length.toLocaleString()} OSM tree positions · ${ordered.length.toLocaleString()} spatial batches`;
-      await this._yieldFrame();
-
-      let built = 0;
-      for (let index = 0; index < ordered.length; index++) {
-        const batch = ordered[index];
-        const byLod = [[], [], [], []];
-        for (const point of batch.points) {
-          const distance = Math.hypot(point.x - this.camera.position.x, point.z - this.camera.position.z);
-          const lod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
-          byLod[lod].push(point);
-        }
-
-        const meshes = [];
-        for (let lod = 0; lod < 4; lod++) {
-          if (!byLod[lod].length) continue;
-          const mesh = this._makeBatchMesh(byLod[lod], lod, `forest-c${batch.cx}-${batch.cz}-lod${lod}`);
-          if (mesh) {
-            meshes.push(mesh);
-            built += mesh.thinInstanceCount;
-          }
-        }
-        this.batchMeshes.push({ cx: batch.cx, cz: batch.cz, meshes });
-        this.rendered = built;
-        this.message = `Loading OSM forest · ${built.toLocaleString()} / ${this.points.length.toLocaleString()} trees · batch ${index + 1}/${ordered.length}`;
-
-        // Yield after each small spatial batch. Already-created trees remain
-        // untouched; later frames only add new batches.
-        await this._yieldFrame();
-      }
+      this.pendingChunks = [...chunks.values()];
+      this.message = `OSM positions ready · ${this.points.length.toLocaleString()} trees · waiting for terrain tiles`;
 
       this.ready = true;
-      this.message = `${this.rendered.toLocaleString()} OSM woodland instances · ${this.sourceName} · © OpenStreetMap contributors`;
+      this.message = `OSM woodland positions ready · ${this.sourceName} · waiting for terrain coverage`;
       return { message: this.message, engine: "Babylon.js" };
     })();
     return this._loadPromise;
@@ -356,13 +327,56 @@ export class OsmTreeField {
   }
 
   update(now, lastCameraMove) {
-    // LODs are assigned during the progressive detail pass. Avoid triggering
-    // a monolithic rebuild while the camera moves.
+    if (!this.ready || !this.pendingChunks?.length || now - this.lastBatchBuild < 100) return;
+    const x = this.camera.position.x, z = this.camera.position.z;
+    const maxDistance = 2450;
+    let bestIndex = -1, bestDistance = Infinity;
+    for (let i = 0; i < this.pendingChunks.length; i++) {
+      const batch = this.pendingChunks[i];
+      if (batch.nextAttempt > now) continue;
+      const dx = (batch.cx + 0.5) * 128 - x;
+      const dz = (batch.cz + 0.5) * 128 - z;
+      const distance = dx * dx + dz * dz;
+      if (distance < maxDistance * maxDistance && distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = i;
+      }
+    }
+    if (bestIndex < 0) return;
+
+    const batch = this.pendingChunks.splice(bestIndex, 1)[0];
+    const byLod = [[], [], [], []];
+    for (const point of batch.points) {
+      const distance = Math.hypot(point.x - x, point.z - z);
+      const lod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
+      byLod[lod].push(point);
+    }
+
+    const missing = [];
+    const meshes = [];
+    for (let lod = 0; lod < 4; lod++) {
+      if (!byLod[lod].length) continue;
+      const result = this._makeBatchMesh(byLod[lod], lod,
+        `forest-c${batch.cx}-${batch.cz}-lod${lod}-${this.batchMeshes.length}`);
+      if (result.mesh) {
+        meshes.push(result.mesh);
+        this.rendered += result.mesh.thinInstanceCount;
+      }
+      missing.push(...result.missing);
+    }
+    if (meshes.length) this.batchMeshes.push({ cx: batch.cx, cz: batch.cz, meshes });
+    if (missing.length) {
+      batch.points = missing;
+      batch.nextAttempt = now + 1200;
+      this.pendingChunks.push(batch);
+    }
+    this.lastBatchBuild = now;
+    this.message = `Building OSM forest · ${this.rendered.toLocaleString()} placed · ${this.pendingChunks.length.toLocaleString()} batches waiting for terrain`;
   }
 
   stats() {
     return this.ready
-      ? `OSM trees ${this.rendered.toLocaleString()} · 4 GLB LODs · ${this.sourceName}`
+      ? `OSM trees ${this.rendered.toLocaleString()} placed · ${this.pendingChunks?.length || 0} batches waiting · 4 GLB LODs · ${this.sourceName}`
       : this.message;
   }
 }

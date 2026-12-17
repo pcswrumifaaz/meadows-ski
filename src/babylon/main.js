@@ -166,8 +166,8 @@ async function start() {
   const terrain = new BabylonTerrain(scene, snow);
   const base = (import.meta.env.BASE_URL || "./") + "data/";
   const bases = [base, CONFIG.dataUrl].filter(Boolean);
-  // Tree placement comes from live/cached OpenStreetMap natural=wood and landuse=forest
-  // polygons, plus mapped natural=tree nodes and tree_row ways. No baked tree-position pack.
+  // Tree placement comes only from live/cached OpenStreetMap natural=wood polygons.
+  // Terrain-aware batches retry positions when their elevation tiles become available.
   const treeField = new OsmTreeField(scene, terrain, camera, { base: import.meta.env.BASE_URL || "./" });
   statusEl.textContent = "Renderer: " + result.label + " · loading terrain and OSM woodland";
 
