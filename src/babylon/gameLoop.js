@@ -21,7 +21,7 @@ let lastCameraMove = performance.now();
   window.addEventListener("blur", () => { fast = false; slow = false; });
   window.addEventListener("resize", () => engine.resize());
 
-  statusEl.textContent = "Renderer: " + result.label + " · terrain streaming";
+  statusEl.textContent = "Renderer: " + rendererLabel + " · terrain streaming";
   engine.runRenderLoop(() => {
     const now = performance.now();
     skyDome.position.copyFrom(camera.position);
