@@ -7,12 +7,12 @@ const showStartupError = error => {
 };
 
 const params = new URLSearchParams(location.search);
-const useBabylon = params.get("engine") === "babylon";
-const BUILD_VERSION = "BABYLON PREVIEW · 2026.12.17.42";
+const useThree = params.get("engine") === "three";
+const BUILD_VERSION = "MEADOWS BABYLON · BUILD 43";
 
 const engineBadge = document.createElement("div");
 engineBadge.id = "active-renderer-badge";
-const badgeName = useBabylon ? BUILD_VERSION : "THREE.JS · CURRENT BUILD";
+const badgeName = useThree ? "THREE.JS · LEGACY REFERENCE" : BUILD_VERSION;
 engineBadge.textContent = badgeName + " · STARTING";
 engineBadge.style.cssText = [
   "position:fixed","z-index:1000","top:14px","right:14px","padding:9px 13px",
@@ -32,7 +32,7 @@ window.addEventListener("meadows:error", event => {
   engineBadge.title = event.detail || "Startup failed";
 });
 
-if (useBabylon) {
+if (!useThree) {
   import("./babylon/main.js").catch(showStartupError);
 } else {
   import("./main.js").catch(showStartupError);

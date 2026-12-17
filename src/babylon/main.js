@@ -4,10 +4,10 @@ import { CONFIG } from "../core/config.js";
 import { autoLoad } from "../core/autoload.js";
 import * as bakedStore from "../terrain/BakedStore.js";
 import { createMeadowsScene } from "./scene.js";
-import { createLighting, createTerrainMaterials } from "./lighting.js";
-import { createCamera } from "./camera.js";
-import { createTerrainRenderer } from "./terrainRenderer.js";
-import { createTreeSystem } from "./trees.js";
+import { createLighting, createTerrainMaterials } from "./systems/Lighting.js";
+import { createCamera } from "./systems/Camera.js";
+import { createTerrainRenderer } from "./systems/Terrain.js";
+import { createTreeSystem } from "./systems/TreeField.js";
 import { startGameLoop } from "./gameLoop.js";
 import { DebugHud } from "./debugHud.js";
 
@@ -20,7 +20,7 @@ if (oldHud) oldHud.hidden = true;
 
 const panel = document.createElement("div");
 panel.style.cssText = "position:fixed;z-index:30;top:14px;left:14px;max-width:360px;padding:12px 15px;border:1px solid rgba(255,255,255,.22);border-radius:13px;background:rgba(17,31,47,.72);backdrop-filter:blur(18px);color:#f7fbff;font:12px/1.5 system-ui,sans-serif;pointer-events:none;box-shadow:0 10px 30px #0003";
-panel.innerHTML = "<strong style='letter-spacing:.12em'>MEADOWS · BABYLON TEST</strong><div id='babylon-status'>Starting renderer…</div><div id='babylon-stats' style='opacity:.7;margin-top:5px'></div><div style='opacity:.65;margin-top:8px;font-size:11px'>WASD move · mouse drag look · Shift faster · Ctrl slower · scroll zoom</div><div style='opacity:.5;margin-top:4px;font-size:10px'>Babylon renderer prototype — resort systems are being ported.</div>";
+panel.innerHTML = "<strong style='letter-spacing:.12em'>MEADOWS · RESORT SIM</strong><div id='babylon-status'>Starting renderer…</div><div id='babylon-stats' style='opacity:.7;margin-top:5px'></div><div style='opacity:.65;margin-top:8px;font-size:11px'>WASD move · mouse drag look · Shift faster · Ctrl slower · scroll zoom</div><div style='opacity:.5;margin-top:4px;font-size:10px'>Babylon is the primary renderer. Resort systems are being migrated into independent modules.</div>";
 document.body.appendChild(panel);
 const statusEl = panel.querySelector("#babylon-status");
 const statsEl = panel.querySelector("#babylon-stats");
@@ -85,7 +85,7 @@ async function start() {
 }
 
 start().catch(error => {
-  console.error("Babylon prototype failed:", error);
+  console.error("Babylon application failed:", error);
   const message = error && error.message ? error.message : String(error);
   statusEl.textContent = "Renderer startup failed: " + message;
   window.dispatchEvent(new CustomEvent("meadows:error", { detail: message }));
