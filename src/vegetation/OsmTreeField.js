@@ -191,10 +191,24 @@ export class OsmTreeField {
       const y = this.terrain.getHeight(p.x, p.z);
       if (y === undefined) continue;
       const distance = Math.hypot(p.x - cam.x, p.z - cam.z);
-      const lod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
-      const modelCount = this.lods[lod].length;
-      const variant = Math.floor(hash(p.x, p.z, 23) * modelCount) % modelCount;
-      const source = this.lods[lod][variant];
+      const requestedLod = distance < LOD_LIMITS[0] ? 0 : distance < LOD_LIMITS[1] ? 1 : distance < LOD_LIMITS[2] ? 2 : 3;
+      // Some GLBs may contain no renderable meshes at a particular detail level.
+      // Fall back to the nearest available LOD instead of indexing an empty array.
+      let lod = requestedLod;
+      if (!this.lods[lod]?.length) {
+        const available = this.lods
+          .map((models, index) => models?.length ? index : -1)
+          .filter(index => index >= 0);
+        if (!available.length) continue;
+        lod = available.reduce((best, index) =>
+          Math.abs(index - requestedLod) < Math.abs(best - requestedLod) ? index : best
+        , available[0]);
+      }
+      const models = this.lods[lod];
+      const modelCount = models.length;
+      const variant = Math.min(modelCount - 1, Math.floor(hash(p.x, p.z, 23) * modelCount));
+      const source = models[variant];
+      if (!source || typeof source.getBoundingInfo !== "function") continue;
       const bounds = source.getBoundingInfo().boundingBox;
       const modelHeight = Math.max(0.001, bounds.maximum.y - bounds.minimum.y);
       const desiredHeight = p.h * (0.88 + hash(p.x, p.z, 17) * 0.24);
