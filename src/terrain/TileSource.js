@@ -1,4 +1,4 @@
-// Per tile: use baked 4 m data (decimated to this level) when every source tile is baked, else fall back to fast 10 m AWS tiles.
+// Per tile: use baked 1 m DOGAMI LiDAR data (decimated to this LOD) when every source tile is baked; otherwise use AWS fallback.
 import * as aws from './AwsDem.js';
 import * as baked from './BakedStore.js';
 import { decimate } from './bakedFormat.js';
