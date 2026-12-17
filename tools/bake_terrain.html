@@ -104,5 +104,5 @@ $('imp').onchange = async e => { try { log(`Imported ${await store.importPack(e.
 $('clr').onclick = async () => { if (confirm('Delete all stored terrain tiles?')) { await store.clear(); log('Cleared.'); } };
 $('old').onclick = () => { indexedDB.deleteDatabase('meadows-baked'); indexedDB.deleteDatabase('meadows-dem'); log('Legacy 4 m terrain cache deleted. The new DOGAMI 1 m store is untouched.', 'ok'); };
 navigator.storage?.persist?.();
-log(`Origin ${CONFIG.origin.lat}, ${CONFIG.origin.lon}. Default area is 16 km x 16 km, summit included.`);
+log(`Source: DOGAMI bare-earth DTM (~0.914 m native pixels). Origin ${CONFIG.origin.lat}, ${CONFIG.origin.lon}. Default high-resolution area is 4 km x 4 km around the lodge.`);
 </script></body></html>
