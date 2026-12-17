@@ -15,7 +15,7 @@ import { BabylonTerrain } from "./TerrainView.js";
 import { CONFIG } from "../core/config.js";
 import { autoLoad } from "../core/autoload.js";
 import * as bakedStore from "../terrain/BakedStore.js";
-import * as treeStore from "../vegetation/TreeStore.js";
+import { OsmTreeField } from "../vegetation/OsmTreeField.js";
 
 const canvas = document.createElement("canvas");
 canvas.id = "babylon-canvas";
@@ -166,89 +166,24 @@ async function start() {
   const terrain = new BabylonTerrain(scene, snow);
   const base = (import.meta.env.BASE_URL || "./") + "data/";
   const bases = [base, CONFIG.dataUrl].filter(Boolean);
-  statusEl.textContent = "Loading baked terrain and vegetation packs…";
-  await autoLoad([
-    { name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases },
-    { name: "trees", store: treeStore, file: "meadows-trees-pack.bin.gz", bases }
-  ], message => { statusEl.textContent = message; });
+  statusEl.textContent = "Loading baked terrain…";
+  await autoLoad([{ name: "terrain", store: bakedStore, file: "meadows-terrain-pack.bin.gz", bases }], message => { statusEl.textContent = message; });
 
   terrain.update(camera.position.x, camera.position.z, true);
 
-  // Simple 3D tree batches keep the test scene representative without importing Three.js models.
-  const treeMaterials = [];
-  const makeThinTreePart = (name, material, topDiameter, bottomDiameter) => {
-    const mesh = MeshBuilder.CreateCylinder(name, {
-      height: 1, diameterTop: topDiameter, diameterBottom: bottomDiameter, tessellation: 8
-    }, scene);
-    mesh.material = material;
-    mesh.isPickable = false;
-    treeMaterials.push(mesh);
-    // Tree batches do not cast individual shadows: thousands of shadow casters
-    // were a major GPU cost in the terrain prototype.
-    return mesh;
-  };
-  const bark = new PBRMaterial("bark-pbr", scene);
-  bark.albedoColor = new Color3(0.18, 0.12, 0.075);
-  bark.roughness = 1;
-  const needles = new PBRMaterial("needles-pbr", scene);
-  needles.albedoColor = new Color3(0.035, 0.16, 0.085);
-  needles.roughness = 0.98;
-  const trunkMesh = makeThinTreePart("tree-trunks", bark, 0.08, 0.16);
-  const lowMesh = makeThinTreePart("tree-canopy-low", needles, 0, 1);
-  const midMesh = makeThinTreePart("tree-canopy-mid", needles, 0, 1);
-  const topMesh = makeThinTreePart("tree-canopy-top", needles, 0, 1);
-  const treeParts = { trunk: [], low: [], mid: [], top: [] };
-  let treesVisible = false;
-  const treeRefresh = () => {
-    for (const key of Object.keys(treeParts)) treeParts[key] = [];
-    if (!treeStore.info.ok) return;
-    const cx = camera.position.x, cz = camera.position.z, radius = 2400;
-    for (const key of treeStore.chunkKeys()) {
-      const parts = key.split("_").map(Number), ci = parts[0], cj = parts[1];
-      const minX = ci * 256, minZ = cj * 256;
-      if (Math.hypot(minX + 128 - cx, minZ + 128 - cz) > radius + 180) continue;
-      const data = treeStore.getChunk(ci, cj);
-      if (!data) continue;
-      for (let i = 0; i < data.length; i += 3) {
-        const x = minX + data[i] / 10, z = minZ + data[i + 1] / 10;
-        if (Math.hypot(x - cx, z - cz) > radius) continue;
-        const y = terrain.getHeight(x, z);
-        if (y === undefined) continue;
-        const crown = Math.max(1.2, data[i + 2] / 10), height = Math.max(6, Math.min(24, crown * 3.5));
-        const angle = (Math.imul(i + ci * 31 + cj * 17, 2654435761) >>> 0) / 4294967296 * Math.PI * 2;
-        const makeMatrix = (sx, sy, sz, py) => {
-          const m = Matrix.Compose(new Vector3(sx, sy, sz),
-            Quaternion.RotationAxis(Axis.Y, angle),
-            new Vector3(x, y + py, z));
-          return Array.from(m.m);
-        };
-        treeParts.trunk.push(...makeMatrix(crown * 0.075, height * 0.42, crown * 0.075, height * 0.21));
-        treeParts.low.push(...makeMatrix(crown * 1.15, height * 0.56, crown * 1.15, height * 0.48));
-        treeParts.mid.push(...makeMatrix(crown * 0.88, height * 0.48, crown * 0.88, height * 0.68));
-        treeParts.top.push(...makeMatrix(crown * 0.62, height * 0.40, crown * 0.62, height * 0.83));
-      }
-    }
-    const upload = (mesh, values) => {
-      if (mesh.thinInstanceCount) mesh.thinInstanceSetBuffer("matrix", null, 16);
-      if (!values.length) { mesh.thinInstanceCount = 0; return; }
-      mesh.thinInstanceSetBuffer("matrix", new Float32Array(values), 16, true);
-      mesh.thinInstanceRefreshBoundingInfo(true);
-    };
-    upload(trunkMesh, treeParts.trunk);
-    upload(lowMesh, treeParts.low);
-    upload(midMesh, treeParts.mid);
-    upload(topMesh, treeParts.top);
-    treesVisible = treeParts.trunk.length > 0;
-  };
-  // The first pass can happen before terrain tiles arrive, in which case getHeight()
-  // rejects every tree. The render loop retries once terrain is actually available.
-  if (treeStore.info.ok && terrain.tiles.size > 0) treeRefresh();
-  else statusEl.textContent += " Tree pack unavailable; terrain will still render.";
+  // OpenStreetMap tree placement + four GLB detail levels. OSM data is cached locally;
+  // the GLB assets are stored at the repository root and served by GitHub Pages.
+  const treeField = new OsmTreeField(scene, terrain, camera, { base });
+  let treeLoadState = "Fetching OpenStreetMap tree data…";
+  treeField.load().then(result => {
+    treeLoadState = result.message;
+    statusEl.textContent = "Renderer: " + result.engine + " · " + treeLoadState;
+  }).catch(error => {
+    console.error("OSM tree field failed:", error);
+    treeLoadState = "Trees unavailable: " + (error?.message || String(error));
+    statusEl.textContent = treeLoadState;
+  });
 
-  let lastTreeRefresh = 0;
-  let lastTreeCenter = { x: Infinity, z: Infinity };
-  // Do not rebuild the full tree instance buffers while the camera is travelling.
-  // Track movement every frame and refresh only after the camera has settled.
   let lastCameraMove = performance.now();
   let lastCameraPosition = camera.position.clone();
   let lastTerrainUpdate = 0;
@@ -282,18 +217,7 @@ async function start() {
       terrain.update(camera.position.x, camera.position.z);
       lastTerrainUpdate = now;
     }
-    if (treeStore.info.ok && terrain.tiles.size > 0 && !treesVisible &&
-        now - lastTreeRefresh > 1000 && now - lastCameraMove > 500) {
-      treeRefresh();
-      lastTreeCenter = { x: camera.position.x, z: camera.position.z };
-      lastTreeRefresh = now;
-    }
-    if (now - lastCameraMove > 1400 && now - lastTreeRefresh > 2500 &&
-        Math.hypot(camera.position.x - lastTreeCenter.x, camera.position.z - lastTreeCenter.z) > 450) {
-      treeRefresh();
-      lastTreeCenter = { x: camera.position.x, z: camera.position.z };
-      lastTreeRefresh = now;
-    }
+    treeField.update(now, lastCameraMove);
     camera.speed = slow ? 38 : fast ? 260 : 115;
     scene.render();
     if (!hasReportedReady) {
@@ -307,7 +231,7 @@ async function start() {
       frames = 0;
     }
     if (now - lastHud > 350) {
-      statsEl.textContent = fps + " FPS · " + terrain.stats() + " · trees " + treeStore.info.trees;
+      statsEl.textContent = fps + " FPS · " + terrain.stats() + " · " + treeField.stats();
       lastHud = now;
     }
   });
