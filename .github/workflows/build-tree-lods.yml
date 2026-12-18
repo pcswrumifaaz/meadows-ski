@@ -1,0 +1,31 @@
+name: Build tree LODs from LOD0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-tree-lods.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  simplify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build matching tree LODs
+        run: |
+          npx --yes @gltf-transform/cli simplify public/assets/meadows_trees_lod0.glb public/assets/meadows_trees_lod1.glb --ratio 0.70 --error 0.001 --lock-border
+          npx --yes @gltf-transform/cli simplify public/assets/meadows_trees_lod0.glb public/assets/meadows_trees_lod2.glb --ratio 0.40 --error 0.001 --lock-border
+          npx --yes @gltf-transform/cli simplify public/assets/meadows_trees_lod0.glb public/assets/meadows_trees_lod3.glb --ratio 0.20 --error 0.001 --lock-border
+      - name: Commit generated LODs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/assets/meadows_trees_lod1.glb public/assets/meadows_trees_lod2.glb public/assets/meadows_trees_lod3.glb
+          git commit -m "Generate matching tree LODs from LOD0"
+          git push
