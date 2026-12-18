@@ -2,7 +2,7 @@
 // and swaps among four shared geometry LODs; it remains in the scene at every distance.
 import * as THREE from 'three';
 import * as defaultStore from './TreeStore.js';
-import { makeTreeBillboardTexture, makeTreeBillboardGeometry } from './TreeModel.js';
+import { loadTreeLodModels } from './TreeModel.js';
 import { CHUNK_M as CH } from './treeFormat.js';
 import { CONFIG } from '../core/config.js';
 
@@ -43,17 +43,19 @@ export class TreeField {
   constructor(scene, terrain, camera, store = defaultStore) {
     this.terrain = terrain; this.camera = camera; this.store = store;
     this.group = new THREE.Group(); scene.add(this.group);
-    const treeCards = makeTreeBillboardGeometry();
-    // Geometry and silhouette stay identical; only the texture's fine detail changes by LOD.
-    this.geoms = [treeCards, treeCards, treeCards, treeCards];
-    this.materials = [0, 1, 2, 3].map(detail => new THREE.MeshLambertMaterial({
-      map: makeTreeBillboardTexture(detail),
-      vertexColors: true,
-      side: THREE.DoubleSide,
-      alphaTest: 0.16,
-      transparent: false,
-      depthWrite: true
-    }));
+    // Load the four GLB source models; the existing instanced batches and distance LODs stay unchanged.
+    this.geoms = [];
+    this.materials = [];
+    this.modelsReady = false;
+    this.modelError = null;
+    this._modelLoad = loadTreeLodModels().then(({ geometries, materials }) => {
+      this.geoms = geometries;
+      this.materials = materials;
+      this.modelsReady = true;
+    }).catch(error => {
+      this.modelError = error;
+      console.error('Unable to load Meadows tree LOD models:', error);
+    });
     this.clusters = new Map(); this.indexed = false; this.rebuilt = 0; this.builtTrees = 0;
     this._frustum = new THREE.Frustum(); this._viewProjection = new THREE.Matrix4(); this.culledBatches = 0;
     this.clearingBuckets = new Map(); this.clearingRunCount = 0; this.clearingSegmentCount = 0;
@@ -221,6 +223,7 @@ export class TreeField {
   }
 
   update() {
+    if (!this.modelsReady) return;
     const st = this.store;
     if (!st.info.ok) { st.ready(); return; }
     if (!this.indexed) this._indexStore();
@@ -276,6 +279,6 @@ export class TreeField {
       trees += batch.n; visibleBatches++;
       if (batch.lod === 0) lod0++; else if (batch.lod === 1) lod1++; else if (batch.lod === 2) lod2++; else lod3++;
     }
-    return `trees ${trees}/${Math.round(this.store.info.trees)} (cleared ${cleared}; ${this.clearingRunCount} piste runs (green/blue 70 ft, black 45 ft) + 80 ft lift corridors), batches ${visibleBatches}/${this.clusters.size} (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
+    return `${this.modelError ? 'tree models failed to load; ' : ''}trees ${trees}/${Math.round(this.store.info.trees)} (cleared ${cleared}; ${this.clearingRunCount} piste runs (green/blue 70 ft, black 45 ft) + 80 ft lift corridors), batches ${visibleBatches}/${this.clusters.size} (${this.culledBatches} frustum-culled), LOD ${lod0}/${lod1}/${lod2}/${lod3}, store: ${this.store.info.status}`;
   }
 }
